@@ -174,9 +174,15 @@ class BaseDataset(Dataset):
             aug_size = original_size
 
         # Move principal point to the image center and crop if necessary
+        # print("image: ", image.shape)
+        # print("depth_map: ", depth_map.shape)
+        # print("intri_opencv before crop: ", intri_opencv)
         image, depth_map, intri_opencv, track = crop_image_depth_and_intrinsic_by_pp(
             image, depth_map, intri_opencv, aug_size, track=track, filepath=filepath,
         )
+        # print("image after crop: ", image.shape)
+        # print("depth_map after crop: ", depth_map.shape)
+        # print("intri_opencv after crop: ", intri_opencv)
 
         original_size = np.array(image.shape[:2])  # update original_size
         target_shape = target_image_shape
@@ -204,6 +210,11 @@ class BaseDataset(Dataset):
         image, depth_map, intri_opencv, track = crop_image_depth_and_intrinsic_by_pp(
             image, depth_map, intri_opencv, target_shape, track=track, filepath=filepath, strict=True,
         )
+        # print("image after final crop: ", image.shape)
+        # print("depth_map after final crop: ", depth_map.shape)
+        # print("intri_opencv after final crop: ", intri_opencv)
+        # cv2.imwrite("debug_image.png", image)
+        # exit()
 
         # Apply 90-degree rotation if needed
         if rotate_to_portrait:

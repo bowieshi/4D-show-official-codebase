@@ -21,46 +21,46 @@ from data.base_dataset import BaseDataset
 
 SEEN_CATEGORIES = [
     "apple",
-    "backpack",
-    "banana",
-    "baseballbat",
-    "baseballglove",
-    "bench",
-    "bicycle",
-    "bottle",
-    "bowl",
-    "broccoli",
-    "cake",
-    "car",
-    "carrot",
-    "cellphone",
-    "chair",
-    "cup",
-    "donut",
-    "hairdryer",
-    "handbag",
-    "hydrant",
-    "keyboard",
-    "laptop",
-    "microwave",
-    "motorcycle",
-    "mouse",
-    "orange",
-    "parkingmeter",
-    "pizza",
-    "plant",
-    "stopsign",
-    "teddybear",
-    "toaster",
-    "toilet",
-    "toybus",
-    "toyplane",
-    "toytrain",
-    "toytruck",
-    "tv",
-    "umbrella",
-    "vase",
-    "wineglass",
+    # "backpack",
+    # "banana",
+    # "baseballbat",
+    # "baseballglove",
+    # "bench",
+    # "bicycle",
+    # "bottle",
+    # "bowl",
+    # "broccoli",
+    # "cake",
+    # "car",
+    # "carrot",
+    # "cellphone",
+    # "chair",
+    # "cup",
+    # "donut",
+    # "hairdryer",
+    # "handbag",
+    # "hydrant",
+    # "keyboard",
+    # "laptop",
+    # "microwave",
+    # "motorcycle",
+    # "mouse",
+    # "orange",
+    # "parkingmeter",
+    # "pizza",
+    # "plant",
+    # "stopsign",
+    # "teddybear",
+    # "toaster",
+    # "toilet",
+    # "toybus",
+    # "toyplane",
+    # "toytrain",
+    # "toytruck",
+    # "tv",
+    # "umbrella",
+    # "vase",
+    # "wineglass",
 ]
 
 
@@ -150,7 +150,7 @@ class Co3dDataset(BaseDataset):
                         continue
                     total_frame_num += len(seq_data)
                     self.data_store[seq_name] = seq_data
-
+        print("self.data_store: ", self.data_store)
         self.sequence_list = list(self.data_store.keys())
         self.sequence_list_len = len(self.sequence_list)
         self.total_frame_num = total_frame_num
@@ -278,3 +278,15 @@ class Co3dDataset(BaseDataset):
             "original_sizes": original_sizes,
         }
         return batch
+
+
+if __name__ == "__main__":
+    co3d_dataset = Co3dDataset(
+        common_conf=None,
+        split="train",
+        CO3D_DIR="/mnt/kostas_home/boaoshi/co3d_dataset",
+        CO3D_ANNOTATION_DIR="/mnt/kostas_home/boaoshi/co3d_anno",
+        min_num_images=24,
+        len_train=100000,
+        len_test=10000,
+)
