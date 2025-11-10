@@ -20,14 +20,18 @@ class MultitaskLoss(torch.nn.Module):
     
     Supports:
     - Camera loss
+    - Distillation loss (not implemented yet)
+    - SMPL loss
     - Depth loss 
     - Point loss
     - Tracking loss (not cleaned yet, dirty code is at the bottom of this file)
     """
-    def __init__(self, camera=None, depth=None, point=None, track=None, **kwargs):
+    def __init__(self, camera=None, distill=None, smpl=None, depth=None, point=None, track=None, **kwargs):
         super().__init__()
         # Loss configuration dictionaries for each task
         self.camera = camera
+        self.distill = distill
+        self.smpl = smpl
         self.depth = depth
         self.point = point
         self.track = track
@@ -53,6 +57,18 @@ class MultitaskLoss(torch.nn.Module):
             total_loss = total_loss + camera_loss
             loss_dict.update(camera_loss_dict)
         
+        if "student_smpl_enc_list" in predictions:
+            distill_loss_dict = compute_distill_loss(predictions, batch, **self.distill)
+            distill_loss = distill_loss_dict["loss_distill"] * self.distill["weight"]
+            total_loss = total_loss + distill_loss
+            loss_dict.update(distill_loss_dict)
+        
+        if "smpl_params_list" in predictions:
+            smpl_loss_dict = compute_smpl_loss(predictions, batch, **self.smpl)   
+            smpl_loss = smpl_loss_dict["loss_smpl"] * self.smpl["weight"]   
+            total_loss = total_loss + smpl_loss
+            loss_dict.update(smpl_loss_dict)
+        
         # Depth estimation loss - if depth maps are predicted
         if "depth" in predictions:
             depth_loss_dict = compute_depth_loss(predictions, batch, **self.depth)
@@ -77,6 +93,180 @@ class MultitaskLoss(torch.nn.Module):
 
         return loss_dict
 
+def distill_loss_single(student_smpl_enc, teacher_smpl_enc, loss_type="l1"):
+    if loss_type == "l1":
+        loss_distill = (student_smpl_enc - teacher_smpl_enc).abs()
+    elif loss_type == "l2":
+        loss_distill = (student_smpl_enc - teacher_smpl_enc).norm(dim=-1, keepdim=True)
+    loss_distill = check_and_fix_inf_nan(loss_distill, "loss_distill")
+
+    loss_distill = loss_distill.mean()
+
+    return loss_distill
+
+def compute_distill_loss(
+    pred_dict,              # predictions dict, contains smpl params
+    batch_data,             # ground truth and mask batch dict
+    loss_type="l1",         # "l1" or "l2" loss
+    gamma=0.6,              # temporal decay weight for multi-stage training
+    weight_distill=1.0,     # weight for distillation loss
+    **kwargs
+):
+    # List of predicted pose encodings per stage
+    student_smpl_encodings = pred_dict['student_smpl_enc_list']
+    # Binary mask for valid points per frame (B, N, H, W)
+    point_masks = batch_data['point_masks']
+    # Only consider frames with enough valid points (>100)
+    valid_frame_mask = point_masks[:, 0].sum(dim=[-1, -2]) > 100
+    # Number of prediction stages
+    n_stages = len(student_smpl_encodings)
+
+    # Get ground truth camera extrinsics and intrinsics
+    teacher_smpl_encodings = pred_dict['teacher_smpl_enc_list']
+    
+    total_loss_distill = 0
+    
+    # Compute loss for each prediction stage with temporal weighting
+    for stage_idx in range(n_stages):
+        # Later stages get higher weight (gamma^0 = 1.0 for final stage)
+        stage_weight = gamma ** (n_stages - stage_idx - 1)
+        student_smpl_encodings_stage = student_smpl_encodings[stage_idx]
+        
+        if valid_frame_mask.sum() == 0:
+            # If no valid frames, set losses to zero to avoid gradient issues
+            loss_distill_stage = (student_smpl_encodings_stage * 0).mean()
+        else:
+            # Only consider valid frames for loss computation
+            loss_distill_stage = distill_loss_single(
+                student_smpl_encodings_stage[valid_frame_mask].clone(),
+                teacher_smpl_encodings[valid_frame_mask].clone(),
+                loss_type=loss_type
+            )
+
+            
+        # Accumulate weighted losses across stages
+        total_loss_distill += loss_distill_stage * stage_weight
+
+    # Average over all stages
+    avg_loss_distill = total_loss_distill / n_stages
+
+    # Compute total weighted camera loss
+    total_distill_loss = avg_loss_distill * weight_distill
+
+    # Return loss dictionary with individual components
+    return {
+        "loss_distill": total_distill_loss,
+    }
+
+def smpl_loss_single(pred_smpl_enc, gt_smpl_enc, loss_type="l1"):
+    """
+    Computes translation, rotation, and focal loss for a batch of pose encodings.
+    
+    Args:
+        pred_pose_enc: (N, D) predicted pose encoding
+        gt_pose_enc: (N, D) ground truth pose encoding
+        loss_type: "l1" (abs error) or "l2" (euclidean error)
+    Returns:
+        loss_T: translation loss (mean)
+        loss_R: rotation loss (mean)
+        loss_FL: focal length/intrinsics loss (mean)
+    
+    NOTE: The paper uses smooth l1 loss, but we found l1 loss is more stable than smooth l1 and l2 loss.
+        So here we use l1 loss.
+    """
+    if loss_type == "l1":
+        # pose, trans, betas = 156, 10, 3
+        # Translation: first 3 dims; Rotation: next 4 (quaternion); Focal/Intrinsics: last dims
+        loss_poses = (pred_smpl_enc[..., :156] - gt_smpl_enc[..., :156]).abs()
+        loss_trans = (pred_smpl_enc[..., 156:156+10] - gt_smpl_enc[..., 156:156+10]).abs()
+        loss_betas = (pred_smpl_enc[..., 156+10:156+10+3] - gt_smpl_enc[..., 156+10:156+10+3]).abs()
+    elif loss_type == "l2":
+        # L2 norm for each component
+        loss_poses = (pred_smpl_enc[..., :156] - gt_smpl_enc[..., :156]).norm(dim=-1, keepdim=True)
+        loss_trans = (pred_smpl_enc[..., 156:156+10] - gt_smpl_enc[..., 156:156+10]).norm(dim=-1)
+        loss_betas = (pred_smpl_enc[..., 156+10:156+10+3] - gt_smpl_enc[..., 156+10:156+10+3]).norm(dim=-1)
+    else:
+        raise ValueError(f"Unknown loss type: {loss_type}")
+
+    # Check/fix numerical issues (nan/inf) for each loss component
+    loss_poses = check_and_fix_inf_nan(loss_poses, "loss_poses")
+    loss_trans = check_and_fix_inf_nan(loss_trans, "loss_trans")
+    loss_betas = check_and_fix_inf_nan(loss_betas, "loss_betas")
+
+    # Clamp outlier translation loss to prevent instability, then average
+    loss_poses = loss_poses.clamp(max=100).mean()
+    loss_trans = loss_trans.mean()
+    loss_betas = loss_betas.mean()
+
+    return loss_poses, loss_trans, loss_betas
+
+def compute_smpl_loss(
+    pred_dict,              # predictions dict, contains smpl params
+    batch_data,             # ground truth and mask batch dict
+    loss_type="l1",         # "l1" or "l2" loss
+    gamma=0.6,              # temporal decay weight for multi-stage training
+    # smpl_encoding_type="smpl",
+    weight_poses=1.0,       # weight for poses loss
+    weight_trans=1.0,       # weight for translation loss
+    weight_betas=0.1,       # weight for shape (betas) loss
+    **kwargs
+):
+    # List of predicted pose encodings per stage
+    pred_smpl_encodings = pred_dict['smpl_params_list']
+    # Binary mask for valid points per frame (B, N, H, W)
+    point_masks = batch_data['point_masks']
+    # Only consider frames with enough valid points (>100)
+    valid_frame_mask = point_masks[:, 0].sum(dim=[-1, -2]) > 100
+    # Number of prediction stages
+    n_stages = len(pred_smpl_encodings)
+
+    # Get ground truth camera extrinsics and intrinsics
+    gt_smpl = batch_data['smpl_params']
+    
+    total_loss_poses = total_loss_trans = total_loss_betas = 0
+    
+    # Compute loss for each prediction stage with temporal weighting
+    for stage_idx in range(n_stages):
+        # Later stages get higher weight (gamma^0 = 1.0 for final stage)
+        stage_weight = gamma ** (n_stages - stage_idx - 1)
+        pred_smpl_stage = pred_smpl_encodings[stage_idx]
+        
+        if valid_frame_mask.sum() == 0:
+            # If no valid frames, set losses to zero to avoid gradient issues
+            loss_poses_stage = (pred_smpl_stage * 0).mean()
+            loss_trans_stage = (pred_smpl_stage * 0).mean()
+            loss_betas_stage = (pred_smpl_stage * 0).mean()
+        else:
+            # Only consider valid frames for loss computation
+            loss_poses_stage, loss_trans_stage, loss_betas_stage = smpl_loss_single(
+                pred_smpl_stage[valid_frame_mask].clone(),
+                gt_smpl[valid_frame_mask].clone(),
+                loss_type=loss_type
+            )
+        # Accumulate weighted losses across stages
+        total_loss_poses += loss_poses_stage * stage_weight
+        total_loss_trans += loss_trans_stage * stage_weight
+        total_loss_betas += loss_betas_stage * stage_weight
+
+    # Average over all stages
+    avg_loss_poses = total_loss_poses / n_stages
+    avg_loss_trans = total_loss_trans / n_stages
+    avg_loss_betas = total_loss_betas / n_stages
+
+    # Compute total weighted camera loss
+    total_smpl_loss = (
+        avg_loss_poses * weight_poses +
+        avg_loss_trans * weight_trans +
+        avg_loss_betas * weight_betas
+    )
+
+    # Return loss dictionary with individual components
+    return {
+        "loss_smpl": total_smpl_loss,
+        "loss_poses": avg_loss_poses,
+        "loss_trans": avg_loss_trans,
+        "loss_betas": avg_loss_betas
+    }
 
 def compute_camera_loss(
     pred_dict,              # predictions dict, contains pose encodings

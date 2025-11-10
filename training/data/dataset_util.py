@@ -352,16 +352,6 @@ def depth_to_world_coords_points(
     # Convert depth map to camera coordinates
     cam_coords_points = depth_to_cam_coords_points(depth_map, intrinsic)
 
-    import open3d as o3d
-    pcl = cam_coords_points.reshape(-1, 3)
-    print(pcl.shape)
-    pcd = o3d.geometry.PointCloud()
-    pcd.points = o3d.utility.Vector3dVector(pcl)
-    o3d.io.write_point_cloud("output.ply", pcd)
-    print("✅ Saved point cloud to output.ply")
-    exit()
-
-
     # The extrinsic is camera-from-world, so invert it to transform camera->world
     cam_to_world_extrinsic = closed_form_inverse_se3(extrinsic[None])[0]
     R_cam_to_world = cam_to_world_extrinsic[:3, :3]

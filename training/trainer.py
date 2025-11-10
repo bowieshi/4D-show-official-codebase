@@ -26,11 +26,16 @@ import math
 import time
 from datetime import timedelta
 from typing import Any, Dict, List, Mapping, Optional, Sequence
+from omegaconf import OmegaConf
+import wandb
+from PIL import Image
+import cv2
 
 import torch
 import torch.distributed as dist
 import torch.nn as nn
 import torchvision
+from torchvision import transforms as TF
 from hydra.utils import instantiate
 from iopath.common.file_io import g_pathmgr
 
@@ -41,6 +46,200 @@ from train_utils.general import *
 from train_utils.logging import setup_logging
 from train_utils.normalization import normalize_camera_extrinsics_and_points_batch
 from train_utils.optimizer import construct_optimizers
+
+from distill.hmr2.models.smpl_wrapper import SMPL
+from distill.hmr2.datasets import MixedWebDataset
+from distill.hmr2.utils.renderer import Renderer, cam_crop_to_full
+from distill.hmr2.utils.geometry import rot6d_to_rotmat
+
+LIGHT_BLUE=(0.65098039,  0.74117647,  0.85882353)
+DEFAULT_MEAN = 255. * np.array([0.485, 0.456, 0.406])
+DEFAULT_STD = 255. * np.array([0.229, 0.224, 0.225])
+
+class StrongerStudentModel(torch.nn.Module):
+    def __init__(self, pretrained=True):
+        super().__init__()
+        # Use a stronger backbone (e.g. EfficientNet-B3 or B4)
+        self.base = torchvision.models.efficientnet_b4(weights='IMAGENET1K_V1' if pretrained else None)
+        self.base.classifier = torch.nn.Identity()  # remove final classification layer
+
+        # Add a deeper projection head
+        self.mlp = torch.nn.Sequential(
+            torch.nn.Linear(1792, 2048),
+            torch.nn.LayerNorm(2048),
+            torch.nn.GELU(),
+            torch.nn.Dropout(0.3),
+            torch.nn.Linear(2048, 1024),
+            torch.nn.LayerNorm(1024),
+            torch.nn.GELU(),
+            torch.nn.Dropout(0.3),
+            torch.nn.Linear(1024, 1024)
+        )
+
+    def forward(self, x):
+        # Optional crop — only keep if needed for your dataset
+        x = self.base(x)
+        x = self.mlp(x)
+        return x
+
+def get_target_shape(self, aspect_ratio):
+    """
+    Calculate the target shape based on the given aspect ratio.
+
+    Args:
+        aspect_ratio: Target aspect ratio
+
+    Returns:
+        numpy.ndarray: Target image shape [height, width]
+    """
+    short_size = int(self.img_size * aspect_ratio)
+    small_size = self.patch_size
+
+    # ensure the input shape is friendly to vision transformer
+    if short_size % small_size != 0:
+        short_size = (short_size // small_size) * small_size
+
+    image_shape = np.array([short_size, self.img_size])
+    return image_shape
+
+def normalize_images(img_patch, IMAGE_MEAN = [0.485, 0.456, 0.406], IMAGE_STD = [0.229, 0.224, 0.225]):
+    batch_size, img_channels, img_height, img_width = img_patch.shape
+    img_size = np.array([img_height, img_width])
+    # apply normalization
+    for i in range(batch_size):
+        for n_c in range(min(img_channels, 3)):
+            # img_patch[i, n_c, :, :] = np.clip(img_patch[i, n_c, :, :] * color_scale[n_c], 0, 255)
+            if IMAGE_MEAN is not None and IMAGE_STD is not None:
+                img_patch[i, n_c, :, :] = (img_patch[i, n_c, :, :] / 255.0 - IMAGE_MEAN[n_c]) / IMAGE_STD[n_c]
+    return img_patch
+
+def to_vggt_format(input_images, mode="crop"):
+    """
+    A quick start function to preprocess images for model input.
+    This assumes the images should have the same shape for easier batching, but our model can also work well with different shapes.
+
+    Args:
+        input_images (list): List of input image files
+        mode (str, optional): Preprocessing mode, either "crop" or "pad".
+                             - "crop" (default): Sets width to 518px and center crops height if needed.
+                             - "pad": Preserves all pixels by making the largest dimension 518px
+                               and padding the smaller dimension to reach a square shape.
+
+    Returns:
+        torch.Tensor: Batched tensor of preprocessed images with shape (N, 3, H, W)
+
+    Raises:
+        ValueError: If the input list is empty or if mode is invalid
+
+    Notes:
+        - Images with different dimensions will be padded with white (value=1.0)
+        - A warning is printed when images have different shapes
+        - When mode="crop": The function ensures width=518px while maintaining aspect ratio
+          and height is center-cropped if larger than 518px
+        - When mode="pad": The function ensures the largest dimension is 518px while maintaining aspect ratio
+          and the smaller dimension is padded to reach a square shape (518x518)
+        - Dimensions are adjusted to be divisible by 14 for compatibility with model requirements
+    """
+    # [48, 3, 256, 256]
+    print("input_images shape: ", input_images.shape)
+    # Check for empty list
+    if input_images.shape[0] == 0:
+        raise ValueError("At least 1 image is required")
+
+    # Validate mode
+    if mode not in ["crop", "pad"]:
+        raise ValueError("Mode must be either 'crop' or 'pad'")
+
+    images = []
+    shapes = set()
+    to_tensor = TF.ToTensor()
+    target_size = 518
+
+    # First process all images and collect their shapes
+    for i in range(input_images.shape[0]):
+        img = input_images[i].permute(1, 2, 0)
+        img = img.clamp(0, 255).byte()
+        
+        img = Image.fromarray(img.cpu().numpy())
+        width, height = img.size
+
+        if mode == "pad":
+            # Make the largest dimension 518px while maintaining aspect ratio
+            if width >= height:
+                new_width = target_size
+                new_height = round(height * (new_width / width) / 14) * 14  # Make divisible by 14
+            else:
+                new_height = target_size
+                new_width = round(width * (new_height / height) / 14) * 14  # Make divisible by 14
+        else:  # mode == "crop"
+            # Original behavior: set width to 518px
+            new_width = target_size
+            # Calculate height maintaining aspect ratio, divisible by 14
+            new_height = round(height * (new_width / width) / 14) * 14
+
+        # Resize with new dimensions (width, height)
+        img = img.resize((new_width, new_height), Image.Resampling.BICUBIC)
+        img = to_tensor(img)  # Convert to tensor (0, 1)
+
+        # Center crop height if it's larger than 518 (only in crop mode)
+        if mode == "crop" and new_height > target_size:
+            start_y = (new_height - target_size) // 2
+            img = img[:, start_y : start_y + target_size, :]
+
+        # For pad mode, pad to make a square of target_size x target_size
+        if mode == "pad":
+            h_padding = target_size - img.shape[1]
+            w_padding = target_size - img.shape[2]
+
+            if h_padding > 0 or w_padding > 0:
+                pad_top = h_padding // 2
+                pad_bottom = h_padding - pad_top
+                pad_left = w_padding // 2
+                pad_right = w_padding - pad_left
+
+                # Pad with white (value=1.0)
+                img = torch.nn.functional.pad(
+                    img, (pad_left, pad_right, pad_top, pad_bottom), mode="constant", value=1.0
+                )
+
+        shapes.add((img.shape[1], img.shape[2]))
+        images.append(img)
+
+    # Check if we have different shapes
+    # In theory our model can also work well with different shapes
+    if len(shapes) > 1:
+        print(f"Warning: Found images with different shapes: {shapes}")
+        # Find maximum dimensions
+        max_height = max(shape[0] for shape in shapes)
+        max_width = max(shape[1] for shape in shapes)
+
+        # Pad images if necessary
+        padded_images = []
+        for img in images:
+            h_padding = max_height - img.shape[1]
+            w_padding = max_width - img.shape[2]
+
+            if h_padding > 0 or w_padding > 0:
+                pad_top = h_padding // 2
+                pad_bottom = h_padding - pad_top
+                pad_left = w_padding // 2
+                pad_right = w_padding - pad_left
+
+                img = torch.nn.functional.pad(
+                    img, (pad_left, pad_right, pad_top, pad_bottom), mode="constant", value=1.0
+                )
+            padded_images.append(img)
+        images = padded_images
+
+    images = torch.stack(images)  # concatenate images
+
+    # Ensure correct shape when single image
+    if input_images.shape[0] == 1:
+        # Verify shape is (1, C, H, W)
+        if images.dim() == 3:
+            images = images.unsqueeze(0)
+    print("images shape after preprocessing: ", images.shape)
+    return images.unsqueeze(1)
 
 
 class Trainer:
@@ -143,8 +342,10 @@ class Trainer:
 
         # Instantiate components (model, loss, etc.)
         self._setup_components()
-        self._setup_dataloaders()
-
+        # self._setup_dataloaders()
+        self._setup_distill()
+        self._create_smpl()
+        self._load_cnn_student()
         # Move model to the correct device
         self.model.to(self.device)
         self.time_elapsed_meter = DurationMeter("Time Elapsed", self.device, ":.4f")
@@ -156,7 +357,7 @@ class Trainer:
         # Load checkpoint if available or specified
         if self.checkpoint_conf.resume_checkpoint_path is not None:
             self._load_resuming_checkpoint(self.checkpoint_conf.resume_checkpoint_path)
-        else:   
+        else:
             ckpt_path = get_resume_checkpoint(self.checkpoint_conf.save_dir)
             if ckpt_path is not None:
                 self._load_resuming_checkpoint(ckpt_path)
@@ -166,6 +367,38 @@ class Trainer:
         
         # Barrier to ensure all processes are synchronized before starting
         dist.barrier()
+    
+    def _load_cnn_student(self):
+        self.cnn_student = StrongerStudentModel().to("cuda:0")
+        os.makedirs("/home/boaoshi/distill_HMR/student", exist_ok=True)
+        tmp_list = sorted(os.listdir("/home/boaoshi/distill_HMR/student"))
+        tmp_dict = torch.load(os.path.join("/home/boaoshi/distill_HMR/student", tmp_list[-1]), weights_only=True)
+        self.cnn_student.load_state_dict(tmp_dict['model_state_dict'])
+        self.cnn_student.eval()
+
+    def _create_smpl(self):
+
+        smpl_cfg = {k.lower(): v for k,v in dict(self.distill_config.SMPL).items()}
+        self.smpl = SMPL(**smpl_cfg)
+
+    def _setup_distill(self):
+        distill_config = OmegaConf.load("config/distill_model_config.yaml")
+        distill_data_config = OmegaConf.load("config/distill_dataset_config.yaml")
+        self.distill_config = distill_config
+        print("distill_config: ", distill_config)
+        self.distill_train_dataset = MixedWebDataset(distill_config, distill_data_config, train=True).shuffle(4000)
+        self.distill_train_dataloader = torch.utils.data.DataLoader(
+            self.distill_train_dataset, 32, 
+            drop_last=True, num_workers=8,
+            prefetch_factor = 2)
+
+        self.distill_val_dataset = MixedWebDataset(distill_config, distill_data_config, train=False).shuffle(4000)
+        self.distill_val_dataloader = torch.utils.data.DataLoader(self.distill_val_dataset, 32, drop_last=True)
+
+        self.distill_teacher_model = torch.jit.load("distill_teacher_model/hmr2_feature.pt").to(self.device)
+        self.distill_teacher_model.eval()
+        self.distill_teacher_model = torch.jit.freeze(self.distill_teacher_model)
+        self.distill_teacher_model = torch.jit.optimize_for_inference(self.distill_teacher_model)
 
     def _setup_timers(self):
         """Initializes timers for tracking total elapsed time."""
@@ -366,13 +599,233 @@ class Trainer:
         """Main entry point to start the training or validation process."""
         assert self.mode in ["train", "val"], f"Invalid mode: {self.mode}"
         if self.mode == "train":
-            self.run_train()
-            # Optionally run a final validation after all training is done
-            self.run_val()
+            # self.run_train()
+            # # Optionally run a final validation after all training is done
+            # self.run_val()
+            self.run_train_distill()
         elif self.mode == "val":
-            self.run_val()
+            self.run_val_distill()
         else:
             raise ValueError(f"Invalid mode: {self.mode}")
+    
+    def save_smpl(self, images, pred_cam, pred_smpl_params, batch_size, renderer, side_view=True, top_view=True, save_mesh=True, out_folder="./output"):
+
+        output = {}
+        output['pred_cam'] = pred_cam
+        output['pred_smpl_params'] = {k: v.clone() for k,v in pred_smpl_params.items()}
+
+        # Compute camera translation
+        device = pred_smpl_params['body_pose'].device
+        dtype = pred_smpl_params['body_pose'].dtype
+        focal_length = self.distill_config.EXTRA.FOCAL_LENGTH * torch.ones(batch_size, 2, device=device, dtype=dtype)
+        pred_cam_t = torch.stack([pred_cam[:, 1],
+                                  pred_cam[:, 2],
+                                  2*focal_length[:, 0]/(self.distill_config.MODEL.IMAGE_SIZE * pred_cam[:, 0] +1e-9)],dim=-1)
+        output['pred_cam_t'] = pred_cam_t
+        output['focal_length'] = focal_length
+
+        # Compute model vertices, joints and the projected joints
+        pred_smpl_params['global_orient'] = pred_smpl_params['global_orient'].reshape(batch_size, -1, 3, 3)
+        pred_smpl_params['body_pose'] = pred_smpl_params['body_pose'].reshape(batch_size, -1, 3, 3)
+        pred_smpl_params['betas'] = pred_smpl_params['betas'].reshape(batch_size, -1)
+        smpl_output = self.smpl(**{k: v.float() for k,v in pred_smpl_params.items()}, pose2rot=False)
+        pred_keypoints_3d = smpl_output.joints
+        pred_vertices = smpl_output.vertices
+        output['pred_keypoints_3d'] = pred_keypoints_3d.reshape(batch_size, -1, 3)
+        output['pred_vertices'] = pred_vertices.reshape(batch_size, -1, 3)
+        pred_cam_t = pred_cam_t.reshape(-1, 3)
+        focal_length = focal_length.reshape(-1, 2)
+        # pred_keypoints_2d = perspective_projection(pred_keypoints_3d,
+        #                                            translation=pred_cam_t,
+        #                                            focal_length=focal_length / self.cfg.MODEL.IMAGE_SIZE)
+
+        # output['pred_keypoints_2d'] = pred_keypoints_2d.reshape(batch_size, -1, 2)
+
+        pred_cam = output['pred_cam']
+        # scaled_focal_length = self.distill_config.EXTRA.FOCAL_LENGTH / self.distill_config.MODEL.IMAGE_SIZE * img_size.max()
+        pred_cam_t_full = pred_cam_t.detach().cpu().numpy()
+        # pred_cam_t_full = cam_crop_to_full(pred_cam, box_center, box_size, img_size, scaled_focal_length).detach().cpu().numpy()
+        
+        all_verts = []
+        all_cam_t = []
+
+        for n in range(batch_size):
+            img_fn = f"distill_{self.steps['val']}_{n}"
+            white_img = (torch.ones_like(images[n]).cpu() - DEFAULT_MEAN[:,None,None]/255) / (DEFAULT_STD[:,None,None]/255)
+            regression_img = renderer(output['pred_vertices'][n].detach().cpu().numpy(),
+                                    output['pred_cam_t'][n].detach().cpu().numpy(),
+                                    images[n],
+                                    mesh_base_color=LIGHT_BLUE,
+                                    scene_bg_color=(1, 1, 1),
+                                    )
+            
+
+            final_img = np.concatenate([regression_img], axis=1)
+
+            if side_view:
+                side_img = renderer(output['pred_vertices'][n].detach().cpu().numpy(),
+                                        output['pred_cam_t'][n].detach().cpu().numpy(),
+                                        white_img,
+                                        mesh_base_color=LIGHT_BLUE,
+                                        scene_bg_color=(1, 1, 1),
+                                        side_view=True)
+                final_img = np.concatenate([final_img, side_img], axis=1)
+
+            if top_view:
+                top_img = renderer(output['pred_vertices'][n].detach().cpu().numpy(),
+                                        output['pred_cam_t'][n].detach().cpu().numpy(),
+                                        white_img,
+                                        mesh_base_color=LIGHT_BLUE,
+                                        scene_bg_color=(1, 1, 1),
+                                        top_view=True)
+                final_img = np.concatenate([final_img, top_img], axis=1)
+            
+
+            cv2.imwrite(os.path.join(out_folder, f'{img_fn}.png'), 255*final_img[:, :, ::-1])
+
+            # Add all verts and cams to list
+            verts = output['pred_vertices'][n].detach().cpu().numpy()
+            cam_t = pred_cam_t_full[n]
+            all_verts.append(verts)
+            all_cam_t.append(cam_t)
+
+            # Save all meshes to disk
+            if save_mesh:
+                camera_translation = cam_t.copy()
+                tmesh = renderer.vertices_to_trimesh(verts, camera_translation, LIGHT_BLUE)
+                tmesh.export(os.path.join(out_folder, f'{img_fn}.obj'))
+
+        return output
+    
+    def save_smpl_fq(self, images, pred_body_pose, pred_betas, renderer, out_folder="./output_student/smpl"):
+        
+        batch_size = images.shape[0]
+        os.makedirs(out_folder, exist_ok=True)
+        pred_body_pose = pred_body_pose.cpu()
+        pred_betas = pred_betas.cpu()
+
+        for n in range(batch_size):
+            img_fn = f"distill_fq_{self.steps['val']}_{n}"
+            global_orient = rot6d_to_rotmat(pred_body_pose[n, :6]).reshape(1, -1, 3, 3)
+            body_pose = rot6d_to_rotmat(pred_body_pose[n, 6:]).reshape(1, 23, 3, 3)
+            betas = pred_betas[n].reshape(-1, 10)
+            smpl_output = self.smpl(
+                global_orient = global_orient,
+                body_pose = body_pose,
+                betas = betas,
+                pose2rot=False
+            )
+            # save mesh
+            pred_vertices = smpl_output.vertices
+            camera_translation = np.array([0.0, 0.0, 0.0])
+            tmesh = renderer.vertices_to_trimesh(vertices=pred_vertices[0].detach().cpu().numpy(), camera_translation=camera_translation, mesh_base_color=LIGHT_BLUE)
+            tmesh.export(os.path.join(out_folder, f'{img_fn}.obj'))
+
+        return
+
+    def run_val_distill(self):
+        loss_fn = torch.nn.MSELoss()
+        step = 0
+        self.model.eval()
+        total_loss = 0.0
+        tmp_cnt = 0
+
+        renderer = Renderer(self.distill_config, faces=self.smpl.faces)
+
+        smpl_header_model = torch.jit.load("distill_teacher_model/hmr2_head.pt").to("cuda:0")
+        smpl_header_model.eval()
+        with torch.no_grad():
+            for batch in self.distill_val_dataloader:
+                input_images = batch['img'].to("cuda:0")
+                batch_size = input_images.shape[0]
+                os.makedirs("output_student/images", exist_ok=True)
+                for i in range(batch_size):
+                    cv2.imwrite(f"output_student/images/debug_distill_input_{i}.png", batch["img"][i].permute(1,2,0).cpu().numpy())
+                batch_vggt = to_vggt_format(input_images.clone())
+                teacher_output = self.distill_teacher_model(normalize_images(input_images))
+                cnn_student_output = self.cnn_student(normalize_images(input_images))
+                student_output = self.model(batch_vggt)["smpl_token"][:, 0]
+                # pred_smpl_params, pred_cam, _  = smpl_header_model(student_output)
+                pred_body_pose, pred_betas = smpl_header_model(cnn_student_output)
+                self.save_smpl_fq(batch["img"], pred_body_pose, pred_betas, renderer, out_folder="./output_student/smpl_student")
+                pred_body_pose, pred_betas = smpl_header_model(teacher_output)
+                self.save_smpl_fq(batch["img"], pred_body_pose, pred_betas, renderer, out_folder="./output_student/smpl_teacher")
+                
+                # self.save_smpl("./student", pred_cam, pred_smpl_params, batch_size, renderer)
+
+                loss = loss_fn(student_output, teacher_output)
+                total_loss += loss.item()
+                tmp_cnt += 1
+                exit()
+            total_loss = total_loss / tmp_cnt
+            # wandb.log({"val_loss": total_loss}, step=step)
+        
+        self.model.train()
+
+    def run_train_distill(self):
+        lr = 1e-4
+        wd = 1e-3
+        wandb.init(project="distill-HMR", name="student-cos",
+                    config={"lr": lr, "wd": wd},
+                    resume=True)
+
+        step = 0
+        loss_fn = torch.nn.MSELoss()
+        optimizer = torch.optim.AdamW(self.model.parameters(), lr=lr, weight_decay=wd)
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=20)
+
+        os.makedirs("student", exist_ok=True)
+        tmp_list = sorted(os.listdir("student"))
+        if len(tmp_list) == 0:
+            step = 0
+        else:
+            tmp_dict = torch.load(os.path.join("student",tmp_list[-1]), weights_only=True)
+            self.model.load_state_dict(tmp_dict['model_state_dict'])
+            optimizer.load_state_dict(tmp_dict['optimizer_state_dict'])
+        #    scheduler.load_state_dict(tmp_dict['scheduler_state_dict'])
+            step = tmp_dict["step"]
+
+        for epoch in range(50):
+            self.model.train()
+            for batch in self.distill_train_dataloader:
+                input_images = batch["img"].to("cuda:0")
+                with torch.no_grad():
+                    normalized_input_images = normalize_images(input_images.clone())
+                    teacher_output = self.distill_teacher_model(normalized_input_images)
+
+                batch_vggt = to_vggt_format(input_images.clone())
+                student_output = self.model(batch_vggt)["smpl_token"][:, 0]
+                loss = loss_fn(student_output, teacher_output)
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
+                step += 1
+                wandb.log({"train_loss": loss.item()}, step=step)
+
+                if step % 5000 == 0:
+                    self.model.eval()
+                    total_loss = 0.0
+                    tmp_cnt = 0
+                    with torch.no_grad():
+                        for batch in self.distill_val_dataloader:
+                            input_images = normalize_images(batch["img"]).to("cuda:0")
+                            teacher_output = self.distill_teacher_model(input_images)
+                            batch_vggt = to_vggt_format(batch)
+                            student_output = self.model(batch_vggt)["smpl_token"][:, 0]
+                            loss = loss_fn(student_output, teacher_output)
+                            total_loss += loss.item()
+                            tmp_cnt += 1
+                    total_loss = total_loss / tmp_cnt
+                    scheduler.step()
+                    self.model.train()
+                    wandb.log({"val_loss": total_loss}, step=step)
+                    torch.save({
+                        'model_state_dict': self.model.state_dict(),
+                        'optimizer_state_dict': optimizer.state_dict(),
+                        "scheduler_state_dict": scheduler.state_dict(),
+                        "step": step
+                        },"student/%08d.pth" % step)
+            wandb.log({ "epoch" : (epoch+1) }, step=step)
 
     def run_train(self):
         """Runs the main training loop over all epochs."""
@@ -551,7 +1004,7 @@ class Trainer:
             data_time.update(time.time() - end)
             data_times.append(data_time.val)
 
-            
+
             with torch.cuda.amp.autocast(enabled=False):
                 batch = self._process_batch(batch)
 
@@ -696,7 +1149,7 @@ class Trainer:
         """
         tensor_keys = [
             "images", "depths", "extrinsics", "intrinsics", 
-            "cam_points", "world_points", "point_masks", 
+            "cam_points", "world_points", "point_masks", "smpl_params"
         ]        
         string_keys = ["seq_name"]
         

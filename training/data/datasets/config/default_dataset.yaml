@@ -8,7 +8,7 @@ data:
     # Shuffling in PyTorch DataLoader can sometimes copy large dicts and exceed CPU memory
     # (see: https://github.com/pytorch/pytorch/issues/13246).
     # To avoid this, set shuffle=False and enable common_config.inside_random=True instead.
-    shuffle: True
+    shuffle: False
     pin_memory: False
     common_config:  # common config for evaluation
       fix_img_num: -1 # -1 means do not fix the number of images
@@ -50,7 +50,7 @@ data:
     # Shuffling in PyTorch DataLoader can sometimes copy large dicts and exceed CPU memory
     # (see: https://github.com/pytorch/pytorch/issues/13246).
     # To avoid this, set shuffle=False and enable common_config.inside_random=True instead.
-    shuffle: True
+    shuffle: False
     pin_memory: False
     common_config:  # common config for evaluation
       fix_img_num: -1 # -1 means do not fix the number of images

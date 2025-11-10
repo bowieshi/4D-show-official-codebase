@@ -117,6 +117,7 @@ class ComposedDataset(Dataset, ABC):
         cam_points = torch.from_numpy(np.stack(batch["cam_points"]).astype(np.float32))
         world_points = torch.from_numpy(np.stack(batch["world_points"]).astype(np.float32))
         point_masks = torch.from_numpy(np.stack(batch["point_masks"])) # Mask indicating valid depths / world points / cam points per frame
+        smpl_params = torch.from_numpy(np.stack(batch["smpl_params"]).astype(np.float32))
         ids = torch.from_numpy(batch["ids"])    # Frame indices sampled from the original sequence
 
 
@@ -141,7 +142,8 @@ class ComposedDataset(Dataset, ABC):
             "intrinsics": intrinsics,
             "cam_points": cam_points,
             "world_points": world_points,
-            "point_masks": point_masks,
+            "point_masks": point_masks, 
+            "smpl_params": smpl_params
         }
 
         # --- Track Processing (if enabled) ---

@@ -51,24 +51,15 @@ def read_mask_image(mask_path):
     return mask_image
 
 def read_smpl_data(smpl_path):
-    # {
-    #     'betas': np.array of shape (n, 10),
-    #     'body_pose': np.array of shape (n, 69),
-    #     'global_orient': np.array of shape (n, 3),
-    #     'transl': np.array of shape (n, 3)
-    # }
     smpl_params = np.load(smpl_path)
-    global_orient = smpl_params['global_orient']
-    body_pose = smpl_params['body_pose']
+    poses = smpl_params['poses']
+    trans = smpl_params['trans']
     betas = smpl_params['betas']
-    transl = smpl_params['transl']
-    smpl_data = {
-        'global_orient': global_orient,
-        'body_pose': body_pose,
-        'betas': betas,
-        'transl': transl
-    }
-    return smpl_data
+
+    frame_times = smpl_params['frame_times']
+
+    smpl_data = np.concatenate((poses, trans, betas), axis=1)
+    return smpl_data, frame_times
 
 
 class BehaveDataset(BaseDataset):
@@ -77,18 +68,19 @@ class BehaveDataset(BaseDataset):
         common_conf,
         split: str = "train",
         Behave_DIR: str = "/mnt/kostas_home/boaoshi/behave",
-        min_num_images: int = 24,
+        Behave_ANNOTATION_DIR: str = "/mnt/kostas_home/boaoshi/behave/split",
+        min_num_images: int = 20,
         len_train: int = 100000,
         len_test: int = 10000,
     ):
         """
-        Initialize the HummanDataset.
+        Initialize the BehaveDataset.
 
         Args:
             common_conf: Configuration object with common settings.
             split (str): Dataset split, either 'train' or 'test'.
-            CO3D_DIR (str): Directory path to CO3D data.
-            CO3D_ANNOTATION_DIR (str): Directory path to CO3D annotations.
+            Behave_DIR (str): Directory path to CO3D data.
+            Behave_ANNOTATION_DIR (str): Directory path to CO3D annotations.
             min_num_images (int): Minimum number of images per sequence.
             len_train (int): Length of the training dataset.
             len_test (int): Length of the test dataset.
@@ -104,20 +96,51 @@ class BehaveDataset(BaseDataset):
         self.inside_random = common_conf.inside_random
         self.allow_duplicate_img = common_conf.allow_duplicate_img
 
-        if Behave_DIR is None:
-            raise ValueError("Humman_DIR must be specified.")
+        if Behave_DIR is None or Behave_ANNOTATION_DIR is None:
+            raise ValueError("Behave_DIR and Behave_ANNOTATION_DIR must be specified.")
 
+        split_file_path = osp.join(Behave_ANNOTATION_DIR, "split.json")
+        with open(split_file_path, 'r') as f:
+            split_data = json.load(f)
         if split == "train":
-            split_name_list = ["train"]
+            split_name_list = split_data["train"]
             self.len_train = len_train
         elif split == "test":
-            split_name_list = ["test"]
+            split_name_list = split_data["test"]
             self.len_train = len_test
         else:
             raise ValueError(f"Invalid split: {split}")
 
-        self.invalid_sequence = [] # set any invalid sequence names here
+        self.invalid_sequence = [
+                                # train
+                                 'Date01_Sub01_basketball', 
+                                 'Date01_Sub01_keyboard_move', 
+                                 'Date01_Sub01_keyboard_typing', 
+                                 'Date02_Sub02_basketball', 
+                                 'Date02_Sub02_keyboard_move', 
+                                 'Date02_Sub02_keyboard_typing', 
+                                 'Date04_Sub05_basketball', 
+                                 'Date04_Sub05_keyboard', 
+                                 'Date05_Sub06_basketball', 
+                                 'Date05_Sub06_keyboard_hand', 
+                                 'Date05_Sub06_keyboard_move', 
+                                 'Date06_Sub07_basketball', 
+                                 'Date06_Sub07_keyboard_move', 
+                                 'Date06_Sub07_keyboard_typing',
+                                 'Date07_Sub04_basketball',
+                                 'Date07_Sub04_keyboard_move', 
+                                 'Date07_Sub04_keyboard_typing',
+                                 'Date07_Sub08_basketball',
+                                 'Date07_Sub08_keyboard_move',
+                                 'Date07_Sub08_keyboard_typing',
+                                #  test
+                                 'Date03_Sub03_basketball', 
+                                 'Date03_Sub03_keyboard_move', 
+                                 'Date03_Sub03_keyboard_typing', 
+                                 'Date03_Sub04_chairwood_sit', 
 
+
+                                 ] # set any invalid sequence names here
 
         self.category_map = {}
         self.data_store = {}
@@ -130,50 +153,62 @@ class BehaveDataset(BaseDataset):
         total_frame_num = 0
 
         seq_names = os.listdir(osp.join(self.Behave_DIR, "sequences"))
-        print(seq_names)
         seq_names.sort()
 
         for seq_name in seq_names:
-            for camera_id in range(4):
+            if seq_name in split_name_list and seq_name not in self.invalid_sequence:
+                for camera_id in range(4):
+                    video_seq_dir_name = seq_name
+                    if seq_name.endswith("_part2"):
+                        video_seq_dir_name = seq_name[:-6]
+                    
+                    date = seq_name.split("_")[0]
+                    extrinsic_path = osp.join(self.Behave_DIR, "calibs", "calibs", date, "config", str(camera_id), "config.json")
+                    with open(extrinsic_path, 'r') as f:
+                        extrinsic = json.load(f)
+                    intrinsic_path = osp.join(self.Behave_DIR, "calibs", "calibs", "intrinsics", str(camera_id), "calibration.json")
+                    with open(intrinsic_path, 'r') as f:
+                        intrinsic = json.load(f)
+                    
+                    seq_data = {}
+                    seq_data["id"] = camera_id
+                    seq_data["color"] = osp.join(self.Behave_DIR, "sequences", video_seq_dir_name)
+                    seq_data["depth"] = osp.join(self.Behave_DIR, "sequences", video_seq_dir_name)
+                    seq_data["mask"] = osp.join(self.Behave_DIR, "sequences", seq_name)
+                    seq_data["smpl"] = osp.join(self.Behave_DIR, "smpl", seq_name, "smpl_fit_all.npz")
 
-                date = seq_name.split("_")[0]
-                extrinsic_path = osp.join(self.Behave_DIR, "calibs", "calibs", date, "config", str(camera_id), "config.json")
-                with open(extrinsic_path, 'r') as f:
-                    extrinsic = json.load(f)
-                intrinsic_path = osp.join(self.Behave_DIR, "calibs", "calibs", "intrinsics", str(camera_id), "calibration.json")
-                with open(intrinsic_path, 'r') as f:
-                    intrinsic = json.load(f)
-                
-                seq_data = {}
-                seq_data["id"] = camera_id
-                seq_data["color"] = osp.join(self.Behave_DIR, "sequences", seq_name)
-                seq_data["depth"] = osp.join(self.Behave_DIR, "sequences", seq_name)
-                seq_data["mask"] = osp.join(self.Behave_DIR, "sequences", seq_name)
-                seq_data["smpl"] = osp.join(self.Behave_DIR, "smpl", seq_name, "smpl_fit_all.npz")
+                    R, t = np.array(extrinsic["rotation"]), np.array(extrinsic["translation"])
+                    seq_data["extri"] = np.zeros((3, 4))
+                    seq_data["extri"][:3, :3], seq_data["extri"][:3, 3] = R.reshape(3, 3), t
+                    fx, fy, cx, cy = intrinsic["color"]["fx"], intrinsic["color"]["fy"], intrinsic["color"]["cx"], intrinsic["color"]["cy"]
+                    seq_data["intri"] = np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]])
+                    _, frame_times = read_smpl_data(seq_data["smpl"])
+                    frame_count = frame_times.shape[0]
+                    color_count = [f for f in os.listdir(seq_data["color"]) if f.startswith('t') and len(f) == 9]
+                    sorted(color_count)
+                    print("seq_name: ", seq_name, " frame_count: ", frame_count, " color_count: ", len(color_count))
+                    # check whether frame_times are consistent with color image count
+                    valid_id = [True if id in color_count else False for id in frame_times]
+                    seq_data["valid_id"] = valid_id
 
-                R, t = np.array(extrinsic["rotation"]), np.array(extrinsic["translation"])
-                seq_data["extri"] = np.eye(4)
-                seq_data["extri"][:3, :3], seq_data["extri"][:3, 3] = R.reshape(3, 3), t
-                fx, fy, cx, cy = intrinsic["color"]["fx"], intrinsic["color"]["fy"], intrinsic["color"]["cx"], intrinsic["color"]["cy"]
-                seq_data["intri"] = np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]])
-
-                frame_count = len(os.listdir(seq_data["color"]))
-                if frame_count < min_num_images:
-                    continue
-                if seq_name in self.invalid_sequence:
-                    continue
-                total_frame_num += frame_count
-                self.data_store[seq_name] = seq_data
-                print("video_fn: ", seq_name + "_" + f"{camera_id}", " frame_count: ", frame_count)
+                    seq_data["frame_count"] = valid_id.count(True)
+                    if frame_count < min_num_images:
+                        continue
+                    total_frame_num += frame_count
+                    self.data_store[seq_name] = seq_data
+                    # print("video_fn: ", seq_name + "_" + f"{camera_id}", " frame_count: ", frame_count)
+                    # except Exception as e:
+                    #     print(f"Error loading sequence {seq_name} camera {camera_id}: {e}")
+                    #     continue
 
         self.sequence_list = list(self.data_store.keys())
         self.sequence_list_len = len(self.sequence_list)
         self.total_frame_num = total_frame_num
 
         status = "Training" if self.training else "Testing"
-        print(f"{status}: Humman Data size: {self.sequence_list_len}")
-        logging.info(f"{status}: Humman Data size: {self.sequence_list_len}")
-        logging.info(f"{status}: Humman Data dataset length: {len(self)}")
+        print(f"{status}: Behave Data size: {self.sequence_list_len}")
+        logging.info(f"{status}: Behave Data size: {self.sequence_list_len}")
+        logging.info(f"{status}: Behave Data dataset length: {len(self)}")
 
     def get_data(
         self,
@@ -201,13 +236,18 @@ class BehaveDataset(BaseDataset):
             
         if seq_name is None:
             seq_name = self.sequence_list[seq_index]
-
         metadata = self.data_store[seq_name]
 
         if ids is None:
-            ids = np.random.choice(
-                len(metadata), img_per_seq, replace=self.allow_duplicate_img
-            )
+            # seq_len = np.random.randint(10, 40)  # choose length between 20 and 40
+            # seq_len = img_per_seq
+            seq_len = 10
+            seq_len = min(seq_len, metadata["frame_count"])
+            start_idx = np.random.randint(0, metadata["frame_count"] - seq_len + 1)
+            ids = np.arange(start_idx, start_idx + seq_len)
+            # ids = np.random.choice(
+            #     len(metadata), img_per_seq, replace=self.allow_duplicate_img
+            # )
 
         target_image_shape = self.get_target_shape(aspect_ratio)
 
@@ -220,12 +260,16 @@ class BehaveDataset(BaseDataset):
         intrinsics = []
         image_paths = []
         original_sizes = []
+        smpl_params = []
 
-        smpl_data = read_smpl_data(metadata["smpl"])
-        print(smpl_data["transl"].shape)
+        smpl_data, frame_times = read_smpl_data(metadata["smpl"])
+
+        smpl_data = smpl_data[metadata["valid_id"], :]
+        frame_times = frame_times[metadata["valid_id"]]
 
         for i in ids:
-            t_id = f"t{(i + 90) / 30:08.3f}"
+            t_id = frame_times[i]
+            # t_id = f"t{(i + 90) / 30:08.3f}"
             image_path = osp.join(metadata["color"], t_id, f"k{metadata['id']}.color.jpg")
             image = read_rgb_image(image_path)
 
@@ -275,6 +319,7 @@ class BehaveDataset(BaseDataset):
             point_masks.append(point_mask)
             image_paths.append(image_path)
             original_sizes.append(original_size)
+            smpl_params.append(smpl_data[i])
 
         set_name = "behave"
 
@@ -290,7 +335,7 @@ class BehaveDataset(BaseDataset):
             "world_points": world_points,
             "point_masks": point_masks,
             "original_sizes": original_sizes,
-            "smpl_data": smpl_data
+            "smpl_params": smpl_params
         }
         return batch
 
@@ -319,12 +364,37 @@ if __name__ == "__main__":
         len_train=100000,
         len_test=10000,
     )
-    batch = behave_dataset.get_data(seq_index=0, img_per_seq=4)
-    pcl = batch["cam_points"][0].reshape(-1, 3)
-    print(pcl.shape)
-    pcd = o3d.geometry.PointCloud()
-    pcd.points = o3d.utility.Vector3dVector(pcl)
-    o3d.io.write_point_cloud("output.ply", pcd)
-    print("✅ Saved point cloud to output.ply")
+    
+    num_workers = 30  # adjust based on your CPU cores
+    batch_size = 1    # load one item per worker
+    # from torch.utils.data import DataLoader
+    # loader = DataLoader(
+    #     behave_dataset,
+    #     batch_size=batch_size,
+    #     num_workers=num_workers,
+    #     shuffle=False,
+    #     collate_fn=lambda x: x[0],  # because your dataset returns dicts
+    # )
+
+    # # --- iterate over dataset in parallel ---
+    # for i, batch in enumerate(loader):
+    #     try:
+    #         print(
+    #             f"batch: {i} | seq_name: {batch['seq_name']} | frame_num: {batch['frame_num']}"
+    #         )
+    #     except Exception as e:
+    #         print(f"❌ Error in batch {i}: {e}")
+    
+    for i in range(len(behave_dataset)):
+        batch = behave_dataset[(i, None, 1.0)]
+        print("batch: ", i, " seq_name: ", batch["seq_name"], " frame_num: ", batch["frame_num"])
+        # print("smpl_params: ", batch["smpl_params"])
+    # batch = behave_dataset.get_data(seq_index=0, img_per_seq=4)
+    # pcl = batch["cam_points"][0].reshape(-1, 3)
+    # print(pcl.shape)
+    # pcd = o3d.geometry.PointCloud()
+    # pcd.points = o3d.utility.Vector3dVector(pcl)
+    # o3d.io.write_point_cloud("output.ply", pcd)
+    # print("✅ Saved point cloud to output.ply")
 
 # python -m data.datasets.behave --config default.yaml

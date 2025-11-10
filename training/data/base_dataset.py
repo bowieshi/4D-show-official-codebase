@@ -68,9 +68,10 @@ class BaseDataset(Dataset):
             Dataset item as returned by get_data()
         """
         seq_index, img_per_seq, aspect_ratio = idx_N
-        return self.get_data(
+        batch = self.get_data(
             seq_index=seq_index, img_per_seq=img_per_seq, aspect_ratio=aspect_ratio
         )
+        return batch
 
     def get_data(self, seq_index=None, seq_name=None, ids=None, aspect_ratio=1.0):
         """
@@ -174,15 +175,9 @@ class BaseDataset(Dataset):
             aug_size = original_size
 
         # Move principal point to the image center and crop if necessary
-        # print("image: ", image.shape)
-        # print("depth_map: ", depth_map.shape)
-        # print("intri_opencv before crop: ", intri_opencv)
         image, depth_map, intri_opencv, track = crop_image_depth_and_intrinsic_by_pp(
             image, depth_map, intri_opencv, aug_size, track=track, filepath=filepath,
         )
-        # print("image after crop: ", image.shape)
-        # print("depth_map after crop: ", depth_map.shape)
-        # print("intri_opencv after crop: ", intri_opencv)
 
         original_size = np.array(image.shape[:2])  # update original_size
         target_shape = target_image_shape

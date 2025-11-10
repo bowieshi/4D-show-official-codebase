@@ -30,16 +30,17 @@ data:
     dataset:
       _target_: data.composed_dataset.ComposedDataset
       dataset_configs:
-        - _target_: data.datasets.co3d.Co3dDataset
-          split: train
-          CO3D_DIR: /mnt/kostas_home/boaoshi/co3d_dataset
-          CO3D_ANNOTATION_DIR: /mnt/kostas_home/boaoshi/co3d_anno
-        - _target_: data.datasets.humman.HummanDataset
-          split: train
-          Humman_DIR: /mnt/kostas_home/boaoshi/humman_release_v1.0_point
+        # - _target_: data.datasets.co3d.Co3dDataset
+        #   split: train
+        #   CO3D_DIR: /mnt/kostas_home/boaoshi/co3d_dataset
+        #   CO3D_ANNOTATION_DIR: /mnt/kostas_home/boaoshi/co3d_anno
+        # - _target_: data.datasets.humman.HummanDataset
+        #   split: train
+        #   Humman_DIR: /mnt/kostas_home/boaoshi/humman_release_v1.0_point
         - _target_: data.datasets.behave.BehaveDataset
           split: train
           Behave_DIR: /mnt/kostas_home/boaoshi/behave
+          Behave_ANNOTATION_DIR: /mnt/kostas_home/boaoshi/behave/split
   val:
     _target_: data.dynamic_dataloader.DynamicTorchDataset
     num_workers: ${num_workers}
@@ -51,13 +52,13 @@ data:
     dataset:
       _target_: data.composed_dataset.ComposedDataset
       dataset_configs:
-        - _target_: data.datasets.co3d.Co3dDataset
-          split: test
-          CO3D_DIR: /mnt/kostas_home/boaoshi/co3d_dataset
-          CO3D_ANNOTATION_DIR: /mnt/kostas_home/boaoshi/co3d_anno
-        - _target_: data.datasets.humman.HummanDataset
-          split: test
-          Humman_DIR: /mnt/kostas_home/boaoshi/humman_release_v1.0_point
+        # - _target_: data.datasets.co3d.Co3dDataset
+        #   split: test
+        #   CO3D_DIR: /mnt/kostas_home/boaoshi/co3d_dataset
+        #   CO3D_ANNOTATION_DIR: /mnt/kostas_home/boaoshi/co3d_anno
+        # - _target_: data.datasets.humman.HummanDataset
+        #   split: test
+        #   Humman_DIR: /mnt/kostas_home/boaoshi/humman_release_v1.0_point
         - _target_: data.datasets.behave.BehaveDataset
           split: test
           Behave_DIR: /mnt/kostas_home/boaoshi/behave

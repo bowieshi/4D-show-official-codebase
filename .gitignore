@@ -1,3 +1,10 @@
+training/logs
+training/distill_teacher_model
+training/wandb
+training/output_student
+*.ply
+scripts/src
+
 .hydra/
 output/
 ckpt/

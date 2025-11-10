@@ -66,11 +66,12 @@ class GradientClipper:
         remaining_params = []
         for name, param in model.named_parameters():
             if param.requires_grad and param not in all_clipped_params:
+                print("name: ", name)
                 remaining_params.append(param)
 
         if len(remaining_params) > 0:
             print(f"Found {len(remaining_params)} parameters that won't be clipped")
-            print(remaining_params)
+            # print(remaining_params)
             raise ValueError("Some parameters are not configured for gradient clipping")
         
         # Store the computed parameters
