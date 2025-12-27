@@ -13,6 +13,18 @@ from vggt.heads.camera_head import CameraHead
 from vggt.heads.dpt_head import DPTHead
 from vggt.heads.track_head import TrackHead
 from vggt.heads.smpl_head import SMPLHead
+from vggt.models.human_fuse import HumanFeatureFuseNet
+
+
+def randomly_set_null_condition(f_condition, uncond_prob=0.1):
+    """Conditions are in shape (B, L, *)"""
+    f_condition_random = []
+    for f in f_condition:
+        f_copy = f.clone()
+        mask = torch.rand(f.shape[:2]) < uncond_prob
+        f_copy[mask] = 0.0
+        f_condition_random.append(f_copy)
+    return tuple(f_condition_random)
 
 
 class VGGT(nn.Module, PyTorchModelHubMixin):
@@ -21,14 +33,15 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
         super().__init__()
 
         self.aggregator = Aggregator(img_size=img_size, patch_size=patch_size, embed_dim=embed_dim)
+        self.human_fuse_net = HumanFeatureFuseNet(latent_dim=embed_dim)
 
         self.camera_head = CameraHead(dim_in=2 * embed_dim) if enable_camera else None
         self.point_head = DPTHead(dim_in=2 * embed_dim, output_dim=4, activation="inv_log", conf_activation="expp1") if enable_point else None
         self.depth_head = DPTHead(dim_in=2 * embed_dim, output_dim=2, activation="exp", conf_activation="expp1") if enable_depth else None
         self.track_head = TrackHead(dim_in=2 * embed_dim, patch_size=patch_size) if enable_track else None
-        self.smpl_head = SMPLHead(dim_in=embed_dim) if enable_smpl else None
+        self.smpl_head = SMPLHead(dim_in=2 * embed_dim) if enable_smpl else None
 
-    def forward(self, images: torch.Tensor, query_points: torch.Tensor = None):
+    def forward(self, images: torch.Tensor, vit_feature: torch.Tensor, bbx_xys: torch.Tensor, kp2d: torch.Tensor, query_points: torch.Tensor = None):
         """
         Forward pass of the VGGT model.
 
@@ -59,8 +72,14 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             
         if query_points is not None and len(query_points.shape) == 2:
             query_points = query_points.unsqueeze(0)
+        
+        f_condition = vit_feature, bbx_xys, kp2d
+        if self.training:
+            f_condition = randomly_set_null_condition(f_condition, 0.1)
+        
+        human_tokens = self.human_fuse_net(*f_condition)
 
-        aggregated_tokens_list, patch_start_idx = self.aggregator(images)
+        aggregated_tokens_list, patch_start_idx = self.aggregator(images, human_tokens)
 
         predictions = {}
 
@@ -72,9 +91,8 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             
             if self.smpl_head is not None:
                 smpl_token = self.smpl_head(aggregated_tokens_list)
-                predictions["smpl_token"] = smpl_token
-                # predictions["smpl_params"] = smpl_params_list[-1]  # smpl params of the last iteration
-                # predictions["smpl_params_list"] = smpl_params_list
+                # predictions["smpl_params"] = smpl_token[-1]  # smpl params of the last iteration
+                predictions["smpl_params_list"] = smpl_token
                 
             if self.depth_head is not None:
                 depth, depth_conf = self.depth_head(

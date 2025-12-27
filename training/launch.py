@@ -22,7 +22,6 @@ def main():
 
     with initialize(version_base=None, config_path="config"):
         cfg = compose(config_name=args.config)
-    print(cfg)
     trainer = Trainer(**cfg)
     trainer.run()
 

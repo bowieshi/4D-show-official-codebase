@@ -9,6 +9,30 @@ import torch
 import torch.nn.functional as F
 
 
+def activate_smpl(pred_smpl_enc, pose_act="linear", trans_act="linear", betas_act="linear"):
+    """
+    Activate smpl parameters with specified activation functions.
+
+    Args:
+        pred_smpl_enc: Tensor containing encoded smpl parameters [pose, translation, betas]
+        pose_act: Activation type for pose component
+        trans_act: Activation type for translation component
+        betas_act: Activation type for betas component
+
+    Returns:
+        Activated pose parameters tensor
+    """
+    pose = pred_smpl_enc[..., :156]
+    trans = pred_smpl_enc[..., 156:159]
+    betas = pred_smpl_enc[..., 159:]
+
+    pose = base_pose_act(pose, pose_act)
+    trans = base_pose_act(trans, trans_act)
+    betas = base_pose_act(betas, betas_act)
+    pred_smpl_enc = torch.cat([pose, trans, betas], dim=-1)
+
+    return pred_smpl_enc
+
 def activate_pose(pred_pose_enc, trans_act="linear", quat_act="linear", fl_act="linear"):
     """
     Activate pose parameters with specified activation functions.

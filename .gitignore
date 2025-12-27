@@ -1,3 +1,11 @@
+*.zip
+*.pkl
+*.tar.zst
+training/output_vis_smpl
+scripts/annotated_images
+inputs
+.conda
+
 training/logs
 training/distill_teacher_model
 training/wandb

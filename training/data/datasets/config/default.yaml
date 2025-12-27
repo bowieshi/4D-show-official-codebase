@@ -37,10 +37,13 @@ data:
         # - _target_: data.datasets.humman.HummanDataset
         #   split: train
         #   Humman_DIR: /mnt/kostas_home/boaoshi/humman_release_v1.0_point
-        - _target_: data.datasets.behave.BehaveDataset
+        # - _target_: data.datasets.behave.BehaveDataset
+        #   split: train
+        #   Behave_DIR: /mnt/kostas_home/boaoshi/behave
+        #   Behave_ANNOTATION_DIR: /mnt/kostas_home/boaoshi/behave/split
+        - _target_: data.datasets.bedlam.BEDLAMDataset
           split: train
-          Behave_DIR: /mnt/kostas_home/boaoshi/behave
-          Behave_ANNOTATION_DIR: /mnt/kostas_home/boaoshi/behave/split
+          BEDLAM_DIR: /mnt/kostas_home/boaoshi/bedlam_decompress
   val:
     _target_: data.dynamic_dataloader.DynamicTorchDataset
     num_workers: ${num_workers}
@@ -59,9 +62,12 @@ data:
         # - _target_: data.datasets.humman.HummanDataset
         #   split: test
         #   Humman_DIR: /mnt/kostas_home/boaoshi/humman_release_v1.0_point
-        - _target_: data.datasets.behave.BehaveDataset
+        # - _target_: data.datasets.behave.BehaveDataset
+        #   split: test
+        #   Behave_DIR: /mnt/kostas_home/boaoshi/behave
+        - _target_: data.datasets.bedlam.BEDLAMDataset
           split: test
-          Behave_DIR: /mnt/kostas_home/boaoshi/behave
+          BEDLAM_DIR: /mnt/kostas_home/boaoshi/bedlam_decompress
 
 logging:
   log_dir: logs

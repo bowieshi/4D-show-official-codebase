@@ -1,19 +1,19 @@
 defaults:
   - default_dataset.yaml
 
-exp_name: exp002
+exp_name: exp007
 img_size: 518
 num_workers: 8
 seed_value: 42
 accum_steps: 2    # We did not use gradient accumulation in our training, while if you suffer from OOM, you can try to use it.
 patch_size: 14
-val_epoch_freq: 5
-max_img_per_gpu: 28
+val_epoch_freq: 10
+max_img_per_gpu: 40
 
-limit_train_batches: 800
-limit_val_batches: 400
+limit_train_batches: 80000
+limit_val_batches: 4000
 
-mode: val
+mode: train
 
 
 data:
@@ -24,13 +24,13 @@ data:
     max_img_per_gpu: ${max_img_per_gpu}
     shuffle: False
     common_config:
-      img_nums: [5, 5]
+      img_nums: [10, 10]
       img_size: ${img_size}
       patch_size: ${patch_size}
       debug: False
       repeat_batch: False
       aug_scale: False
-      landscape_check: False
+      landscape_check: True
 
       augs:
         cojitter: False
@@ -51,23 +51,27 @@ data:
         # - _target_: data.datasets.humman.HummanDataset
         #   split: train
         #   Humman_DIR: /mnt/kostas_home/boaoshi/humman_release_v1.0_point
-        - _target_: data.datasets.behave.BehaveDataset
+        # - _target_: data.datasets.behave.BehaveDataset
+        #   split: train
+        #   Behave_DIR: /mnt/kostas_home/boaoshi/behave
+        #   Behave_ANNOTATION_DIR: /mnt/kostas_home/boaoshi/behave/split
+        - _target_: data.datasets.bedlam.BEDLAMDataset
           split: train
-          Behave_DIR: /mnt/kostas_home/boaoshi/behave
-          Behave_ANNOTATION_DIR: /mnt/kostas_home/boaoshi/behave/split
+          BEDLAM_DIR: /mnt/kostas_home/boaoshi/bedlam_decompress
+          VIT_FEATURE_PATH: /home/boaoshi/vggt/scripts/vit_feature
   val:
     _target_: data.dynamic_dataloader.DynamicTorchDataset
     num_workers: ${num_workers}
     max_img_per_gpu: ${max_img_per_gpu}
     shuffle: False
     common_config:
-      img_nums: [5, 5]
+      img_nums: [10, 10]
       img_size: ${img_size}
       patch_size: ${patch_size}
       debug: False
       repeat_batch: False
       aug_scale: False
-      landscape_check: False
+      landscape_check: True
 
       augs:
         cojitter: False
@@ -87,9 +91,13 @@ data:
         # - _target_: data.datasets.humman.HummanDataset
         #   split: test
         #   Humman_DIR: /mnt/kostas_home/boaoshi/humman_release_v1.0_point
-        - _target_: data.datasets.behave.BehaveDataset
+        # - _target_: data.datasets.behave.BehaveDataset
+        #   split: test
+        #   Behave_DIR: /mnt/kostas_home/boaoshi/behave
+        - _target_: data.datasets.bedlam.BEDLAMDataset
           split: test
-          Behave_DIR: /mnt/kostas_home/boaoshi/behave
+          BEDLAM_DIR: /mnt/kostas_home/boaoshi/bedlam_decompress
+          VIT_FEATURE_PATH: /home/boaoshi/vggt/scripts/vit_feature
 
 logging:
   log_dir: logs
@@ -112,6 +120,10 @@ logging:
         - loss_conf_depth
         - loss_reg_depth
         - loss_grad_depth
+        - loss_smpl
+        - loss_poses
+        - loss_trans
+        - loss_betas
     val:
       keys_to_log:
         - loss_objective
@@ -122,6 +134,10 @@ logging:
         - loss_conf_depth
         - loss_reg_depth
         - loss_grad_depth
+        - loss_smpl
+        - loss_poses
+        - loss_trans
+        - loss_betas
 
 
 
@@ -129,7 +145,8 @@ checkpoint:
   save_dir: logs/${exp_name}/ckpts
   save_freq: 5
   resume_checkpoint_path: /home/boaoshi/.cache/torch/hub/checkpoints/model.pt
-  # resume_checkpoint_path: /home/boaoshi/vggt/training/student/00040000.pth
+  # resume_checkpoint_path: /home/boaoshi/vggt/training/logs/exp006/ckpts/checkpoint_100.pt
+  # resume_checkpoint_path: /home/boaoshi/vggt/training/logs/exp002/ckpts/checkpoint_100.pt
   strict: False
 
 
@@ -151,7 +168,7 @@ loss:
   smpl:
     weight: 5.0
     weight_poses: 1.0
-    weight_trans: 1.0
+    weight_trans: 0.1
     weight_betas: 0.1
     loss_type: "l1"
   track: null   
@@ -199,6 +216,9 @@ optim:
       - module_name: ["smpl"]
         max_norm: 1.0   # feel free to reduce this if you see instabilities
         norm_type: 2
+      - module_name: ["human"]
+        max_norm: 1.0   # feel free to reduce this if you see instabilities
+        norm_type: 2
   options:
     lr:
       - scheduler:
@@ -220,7 +240,7 @@ optim:
 
 
 
-max_epochs: 20
+max_epochs: 5000
 
 model:
   _target_: vggt.models.vggt.VGGT

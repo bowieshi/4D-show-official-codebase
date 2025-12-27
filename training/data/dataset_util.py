@@ -24,7 +24,7 @@ from vggt.utils.geometry import closed_form_inverse_se3
 
 #####################################################################################################################
 def crop_image_depth_and_intrinsic_by_pp(
-    image, depth_map, intrinsic, target_shape, track=None, filepath=None, strict=False
+    image, depth_map, intrinsic, target_shape, bbx_xys=None, kp2d=None, track=None, filepath=None, strict=False
 ):
     """
     TODO: some names of width and height seem not consistent. Need to check.
@@ -122,6 +122,15 @@ def crop_image_depth_and_intrinsic_by_pp(
     intrinsic[1, 2] = intrinsic[1, 2] - start_x
     intrinsic[0, 2] = intrinsic[0, 2] - start_y
 
+    if bbx_xys is not None and kp2d is not None:
+        # Adjust bbx_xys if provided
+        bbx_xys[0] = bbx_xys[0] - start_y
+        bbx_xys[1] = bbx_xys[1] - start_x
+
+        # Adjust kp2d if provided
+        kp2d[:, 0] = kp2d[:, 0] - start_y
+        kp2d[:, 1] = kp2d[:, 1] - start_x
+    
     # Adjust track if provided
     if track is not None:
         track[:, 1] = track[:, 1] - start_x
@@ -155,7 +164,7 @@ def crop_image_depth_and_intrinsic_by_pp(
                     constant_values=0,
                 )
 
-    return image, depth_map, intrinsic, track
+    return image, depth_map, intrinsic, bbx_xys, kp2d, track
 
 
 def resize_image_depth_and_intrinsic(
@@ -164,6 +173,8 @@ def resize_image_depth_and_intrinsic(
     intrinsic,
     target_shape,
     original_size,
+    bbx_xys=None,
+    kp2d=None,
     track=None,
     pixel_center=True,
     safe_bound=4,
@@ -247,6 +258,9 @@ def resize_image_depth_and_intrinsic(
 
     intrinsic[:2, :] = intrinsic[:2, :] * actual_resize_scale
 
+    if bbx_xys is not None and kp2d is not None:
+        bbx_xys = bbx_xys * actual_resize_scale
+        kp2d = kp2d * actual_resize_scale
     if track is not None:
         track = track * actual_resize_scale
 
@@ -255,7 +269,7 @@ def resize_image_depth_and_intrinsic(
         intrinsic[1, 2] = intrinsic[1, 2] - 0.5
 
     assert image.shape[:2] == depth_map.shape[:2]
-    return image, depth_map, intrinsic, track
+    return image, depth_map, intrinsic, bbx_xys, kp2d, track
 
 
 def threshold_depth_map(
@@ -409,7 +423,7 @@ def depth_to_cam_coords_points(
 
 
 def rotate_90_degrees(
-    image, depth_map, extri_opencv, intri_opencv, clockwise=True, track=None
+    image, depth_map, extri_opencv, intri_opencv, clockwise=True, bbx_xys=None, kp2d=None, track=None
 ):
     """
     Rotates the input image, depth map, and camera parameters by 90 degrees.
@@ -454,6 +468,15 @@ def rotate_90_degrees(
     # Adjust the intrinsic matrix
     new_intri_opencv = adjust_intrinsic_matrix_rot90(intri_opencv, image_width, image_height, clockwise)
 
+    if bbx_xys is not None and kp2d is not None:
+        new_bbx_xys = np.copy(bbx_xys)
+        new_bbx_xys[:, :2] = adjust_track_rot90(new_bbx_xys[:, :2], image_width, image_height, clockwise)
+        B, N, C = kp2d.shape
+        new_kp2d = np.copy(kp2d)
+        new_kp2d[:, :, 0:2] = adjust_track_rot90(new_kp2d[:, :, 0:2].reshape(-1, 2), image_width, image_height, clockwise).reshape(B, N, 2)
+    else:
+        new_bbx_xys = None
+        new_kp2d = None
     if track is not None:
         new_track = adjust_track_rot90(track, image_width, image_height, clockwise)
     else:
@@ -467,7 +490,9 @@ def rotate_90_degrees(
         rotated_depth_map,
         new_extri_opencv,
         new_intri_opencv,
-        new_track,
+        new_bbx_xys, 
+        new_kp2d, 
+        new_track
     )
 
 

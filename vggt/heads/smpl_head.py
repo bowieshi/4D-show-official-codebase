@@ -13,7 +13,7 @@ import torch.nn.functional as F
 
 from vggt.layers import Mlp
 from vggt.layers.block import Block
-from vggt.heads.head_act import activate_pose
+from vggt.heads.head_act import activate_smpl
 
 
 class SMPLHead(nn.Module):
@@ -31,24 +31,24 @@ class SMPLHead(nn.Module):
         num_heads: int = 16,
         mlp_ratio: int = 4,
         init_values: float = 0.01,
+        pose_act: str = "linear",
         trans_act: str = "linear",
-        quat_act: str = "linear",
-        fl_act: str = "relu",  # Field of view activations: ensures FOV values are positive.
+        betas_act: str = "linear", 
     ):
         super().__init__()
 
         if smpl_encoding_type == "smpl":
-            # pose: 156
+            # pose: 144
             # betas: 10
             # trans: 3
-            pose, trans, betas = 156, 10, 3
+            pose, trans, betas = 144, 3, 10
             self.target_dim = pose + trans + betas
         else:
             raise ValueError(f"Unsupported camera encoding type: {smpl_encoding_type}")
 
+        self.pose_act = pose_act
         self.trans_act = trans_act
-        self.quat_act = quat_act
-        self.fl_act = fl_act
+        self.betas_act = betas_act
         self.trunk_depth = trunk_depth
 
         # Build the trunk using a sequence of transformer blocks.
@@ -59,22 +59,29 @@ class SMPLHead(nn.Module):
             ]
         )
 
-        self.merge_mlp = Mlp(in_features=dim_in * 2, hidden_features=dim_in * 2, out_features=dim_in, drop=0)
-
         # Normalizations for camera token and trunk output.
-        self.token_norm = nn.LayerNorm(dim_in * 2)
-        # self.trunk_norm = nn.LayerNorm(dim_in)
+        self.token_norm = nn.LayerNorm(dim_in)
+        self.trunk_norm = nn.LayerNorm(dim_in)
+        self.embed_smpl = nn.Linear(self.target_dim, dim_in)
 
-        # Learnable empty smpl pose token.
-        # self.empty_pose_tokens = nn.Parameter(torch.zeros(1, 1, self.target_dim))
-        self.embed_pose = nn.Linear(self.target_dim, dim_in)
+        # Module for producing modulation parameters: shift, scale, and a gate.
+        self.smplLN_modulation = nn.Sequential(nn.SiLU(), nn.Linear(dim_in, 3 * dim_in, bias=True))
 
-        # # Module for producing modulation parameters: shift, scale, and a gate.
-        # self.poseLN_modulation = nn.Sequential(nn.SiLU(), nn.Linear(dim_in, 3 * dim_in, bias=True))
+        # Adaptive layer normalization without affine parameters.
+        self.adaln_norm = nn.LayerNorm(dim_in, elementwise_affine=False, eps=1e-6)
+        self.smpl_branch = Mlp(in_features=dim_in, hidden_features=dim_in // 2, out_features=self.target_dim, drop=0)
 
-        # # Adaptive layer normalization without affine parameters.
-        # self.adaln_norm = nn.LayerNorm(dim_in, elementwise_affine=False, eps=1e-6)
-        # self.pose_branch = Mlp(in_features=dim_in, hidden_features=dim_in // 2, out_features=self.target_dim, drop=0)
+        
+        mean_params = np.load("/home/boaoshi/.cache/4DHumans/data/smpl_mean_params.npz")
+        # pose: 144
+        # shape: 10
+        # cam: 3
+        init_body_pose = torch.from_numpy(mean_params['pose'].astype(np.float32)).unsqueeze(0)
+        init_betas = torch.from_numpy(mean_params['shape'].astype('float32')).unsqueeze(0)
+        init_cam = torch.from_numpy(mean_params['cam'].astype(np.float32)).unsqueeze(0)
+        self.register_buffer('init_body_pose', init_body_pose)
+        self.register_buffer('init_betas', init_betas)
+        self.register_buffer('init_cam', init_cam)
 
     def forward(self, aggregated_tokens_list: list, num_iterations: int = 4) -> list:
         """
@@ -92,61 +99,59 @@ class SMPLHead(nn.Module):
         tokens = aggregated_tokens_list[-1]
 
         # Extract the smpl tokens
-        pose_tokens = tokens[:, :, 1]
-        pose_tokens = self.token_norm(pose_tokens)
-        pose_tokens_merge = self.merge_mlp(pose_tokens)
-        return pose_tokens_merge
+        smpl_tokens = tokens[:, :, 1]
+        smpl_tokens = self.token_norm(smpl_tokens)
+        
+        pred_smpl_enc_list = self.trunk_fn(smpl_tokens, num_iterations)
+        return pred_smpl_enc_list
+    
+    def trunk_fn(self, smpl_tokens: torch.Tensor, num_iterations: int) -> list:
+        """
+        Iteratively refine camera pose predictions.
 
-        # pred_pose_enc_list = self.trunk_fn(pose_tokens_merge, num_iterations)
-        # return pose_tokens_merge, pred_pose_enc_list
+        Args:
+            smpl_tokens (torch.Tensor): Normalized camera tokens with shape [B, S, C].
+            num_iterations (int): Number of refinement iterations.
 
-    # def trunk_fn(self, pose_tokens: torch.Tensor, num_iterations: int) -> list:
-    #     """
-    #     Iteratively refine camera pose predictions.
+        Returns:
+            list: List of activated camera encodings from each iteration.
+        """
+        B, S, C = smpl_tokens.shape
+        pred_smpl_enc = None
+        pred_smpl_enc_list = []
 
-    #     Args:
-    #         pose_tokens (torch.Tensor): Normalized camera tokens with shape [B, S, C].
-    #         num_iterations (int): Number of refinement iterations.
+        for _ in range(num_iterations):
+            # Use a learned empty pose for the first iteration.
+            if pred_smpl_enc is None:
+                module_input = self.embed_smpl(torch.cat([self.init_body_pose.expand(B, S, -1), self.init_cam.expand(B, S, -1), self.init_betas.expand(B, S, -1)], dim=-1))
+            else:
+                # Detach the previous prediction to avoid backprop through time.
+                pred_smpl_enc = pred_smpl_enc.detach()
+                module_input = self.embed_smpl(pred_smpl_enc)
 
-    #     Returns:
-    #         list: List of activated camera encodings from each iteration.
-    #     """
-    #     B, S, C = pose_tokens.shape
-    #     pred_pose_enc = None
-    #     pred_pose_enc_list = []
+            # Generate modulation parameters and split them into shift, scale, and gate components.
+            shift_msa, scale_msa, gate_msa = self.smplLN_modulation(module_input).chunk(3, dim=-1)
 
-    #     for _ in range(num_iterations):
-    #         # Use a learned empty pose for the first iteration.
-    #         if pred_pose_enc is None:
-    #             module_input = self.embed_pose(self.empty_pose_tokens.expand(B, S, -1))
-    #         else:
-    #             # Detach the previous prediction to avoid backprop through time.
-    #             pred_pose_enc = pred_pose_enc.detach()
-    #             module_input = self.embed_pose(pred_pose_enc)
+            # Adaptive layer normalization and modulation.
+            smpl_tokens_modulated = gate_msa * modulate(self.adaln_norm(smpl_tokens), shift_msa, scale_msa)
+            smpl_tokens_modulated = smpl_tokens_modulated + smpl_tokens
 
-    #         # Generate modulation parameters and split them into shift, scale, and gate components.
-    #         shift_msa, scale_msa, gate_msa = self.poseLN_modulation(module_input).chunk(3, dim=-1)
+            smpl_tokens_modulated = self.trunk(smpl_tokens_modulated)
+            # Compute the delta update for the pose encoding.
+            pred_smpl_enc_delta = self.smpl_branch(self.trunk_norm(smpl_tokens_modulated))
 
-    #         # Adaptive layer normalization and modulation.
-    #         pose_tokens_modulated = gate_msa * modulate(self.adaln_norm(pose_tokens), shift_msa, scale_msa)
-    #         pose_tokens_modulated = pose_tokens_modulated + pose_tokens
+            if pred_smpl_enc is None:
+                pred_smpl_enc = pred_smpl_enc_delta
+            else:
+                pred_smpl_enc = pred_smpl_enc + pred_smpl_enc_delta
 
-    #         pose_tokens_modulated = self.trunk(pose_tokens_modulated)
-    #         # Compute the delta update for the pose encoding.
-    #         pred_pose_enc_delta = self.pose_branch(self.trunk_norm(pose_tokens_modulated))
+            # Apply final activation functions for translation, quaternion, and field-of-view.
+            activated_smpl = activate_smpl(
+                pred_smpl_enc, pose_act=self.pose_act, trans_act=self.trans_act, betas_act=self.betas_act
+            )
+            pred_smpl_enc_list.append(activated_smpl)
 
-    #         if pred_pose_enc is None:
-    #             pred_pose_enc = pred_pose_enc_delta
-    #         else:
-    #             pred_pose_enc = pred_pose_enc + pred_pose_enc_delta
-
-    #         # Apply final activation functions for translation, quaternion, and field-of-view.
-    #         activated_pose = activate_pose(
-    #             pred_pose_enc, trans_act=self.trans_act, quat_act=self.quat_act, fl_act=self.fl_act
-    #         )
-    #         pred_pose_enc_list.append(activated_pose)
-
-    #     return pred_pose_enc_list
+        return pred_smpl_enc_list
 
 
 def modulate(x: torch.Tensor, shift: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:

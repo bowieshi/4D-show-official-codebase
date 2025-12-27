@@ -90,7 +90,6 @@ class MultitaskLoss(torch.nn.Module):
             raise NotImplementedError("Track loss is not cleaned up yet")
         
         loss_dict["objective"] = total_loss
-
         return loss_dict
 
 def distill_loss_single(student_smpl_enc, teacher_smpl_enc, loss_type="l1"):
@@ -177,14 +176,14 @@ def smpl_loss_single(pred_smpl_enc, gt_smpl_enc, loss_type="l1"):
     if loss_type == "l1":
         # pose, trans, betas = 156, 10, 3
         # Translation: first 3 dims; Rotation: next 4 (quaternion); Focal/Intrinsics: last dims
-        loss_poses = (pred_smpl_enc[..., :156] - gt_smpl_enc[..., :156]).abs()
-        loss_trans = (pred_smpl_enc[..., 156:156+10] - gt_smpl_enc[..., 156:156+10]).abs()
-        loss_betas = (pred_smpl_enc[..., 156+10:156+10+3] - gt_smpl_enc[..., 156+10:156+10+3]).abs()
+        loss_poses = (pred_smpl_enc[..., :144] - gt_smpl_enc[..., :144]).abs()
+        loss_trans = (pred_smpl_enc[..., 144:144+3] - gt_smpl_enc[..., 144:144+3]).abs()
+        loss_betas = (pred_smpl_enc[..., 144+3:144+3+10] - gt_smpl_enc[..., 144+3:144+3+10]).abs()
     elif loss_type == "l2":
         # L2 norm for each component
-        loss_poses = (pred_smpl_enc[..., :156] - gt_smpl_enc[..., :156]).norm(dim=-1, keepdim=True)
-        loss_trans = (pred_smpl_enc[..., 156:156+10] - gt_smpl_enc[..., 156:156+10]).norm(dim=-1)
-        loss_betas = (pred_smpl_enc[..., 156+10:156+10+3] - gt_smpl_enc[..., 156+10:156+10+3]).norm(dim=-1)
+        loss_poses = (pred_smpl_enc[..., :144] - gt_smpl_enc[..., :144]).norm(dim=-1, keepdim=True)
+        loss_trans = (pred_smpl_enc[..., 144:144+3] - gt_smpl_enc[..., 144:144+3]).norm(dim=-1)
+        loss_betas = (pred_smpl_enc[..., 144+3:144+3+10] - gt_smpl_enc[..., 144+3:144+3+10]).norm(dim=-1)
     else:
         raise ValueError(f"Unknown loss type: {loss_type}")
 

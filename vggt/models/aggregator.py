@@ -183,11 +183,12 @@ class Aggregator(nn.Module):
             if hasattr(self.patch_embed, "mask_token"):
                 self.patch_embed.mask_token.requires_grad_(False)
 
-    def forward(self, images: torch.Tensor) -> Tuple[List[torch.Tensor], int]:
+    def forward(self, images: torch.Tensor, human_tokens: torch.Tensor) -> Tuple[List[torch.Tensor], int]:
         """
         Args:
             images (torch.Tensor): Input images with shape [B, S, 3, H, W], in range [0, 1].
                 B: batch size, S: sequence length, 3: RGB channels, H: height, W: width
+            human_tokens (torch.Tensor): Human tokens with shape [B, S, N, C], where N is the number of human tokens.
 
         Returns:
             (list[torch.Tensor], int):
@@ -213,9 +214,8 @@ class Aggregator(nn.Module):
 
         # Expand camera and register tokens to match batch size and sequence length
         camera_token = slice_expand_and_flatten(self.camera_token, B, S)
-        smpl_token = slice_expand_and_flatten(self.smpl_token, B, S)
+        smpl_token = slice_expand_and_flatten(human_tokens, B, S)
         register_token = slice_expand_and_flatten(self.register_token, B, S)
-
         # Concatenate special tokens with patch tokens
         tokens = torch.cat([camera_token, smpl_token, register_token, patch_tokens], dim=1)
 
