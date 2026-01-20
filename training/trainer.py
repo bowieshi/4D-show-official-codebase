@@ -58,6 +58,8 @@ sys.path.append('/home/boaoshi/vggt')
 from hmr4d.utils.smplx_utils import make_smplx
 from hmr4d.utils.render_utils import render_color
 
+from densepose.run import render_densepose
+
 from render_pyrd import Renderer
 
 LIGHT_BLUE=(0.65098039,  0.74117647,  0.85882353)
@@ -403,6 +405,11 @@ class Trainer:
         self._setup_components()
         self._setup_dataloaders()
         self.body_model = make_smplx("supermotion").to(self.device)
+        
+        self.densepose_rgb_path = "/media/boao/Data/baseline/render_tool/densepose/smplx_densepose.npy"
+        smplx_color_data = np.load(self.densepose_rgb_path, allow_pickle=True).item()
+        self.global_densepose_rgb = smplx_color_data["colors"]
+
         # self._setup_distill()
         # self._create_smpl()
         # self._load_cnn_student()
@@ -984,8 +991,9 @@ class Trainer:
             data_time.update(time.time() - end)
             data_times.append(data_time.val)
             with torch.cuda.amp.autocast(enabled=False):
-                batch = self._process_batch(batch)
+                batch = self._process_batch(batch)            
             batch = copy_data_to_device(batch, self.device, non_blocking=True)
+            batch = self._process_batch_smplx_data(batch)
 
             amp_type = self.optim_conf.amp.amp_dtype
             assert amp_type in ["bfloat16", "float16"], f"Invalid Amp type: {amp_type}"
@@ -1254,6 +1262,30 @@ class Trainer:
         batch["depths"] = normalized_depths
 
         return batch
+
+    def _process_batch_smplx_data(self, batch: Mapping):
+        B, S, width, height, C = batch["world_points"].shape
+        
+        smplx_params_aa = batch["smpl_params"]
+        cam_int = batch["intrinsics"]
+        
+        densepose_list, track_p3d_list, track_mask_list = render_densepose(
+            smplx_params=smplx_params_aa.reshape(-1, *smplx_params_aa.shape[1:]),
+            intrinsics=cam_int.reshape(-1, *cam_int.shape[1:]),
+            image_size=(height, width),
+            densepose_rgb=self.global_densepose_rgb,
+            body_model=self.body_model,
+            device=self.device,
+            res=518,
+            label_list=None,
+            images_list=None,
+        )
+        densepose_list = np.array(densepose_list)
+
+
+        for i in range(B):
+            track_p3d = track_p3d_list[0][i]
+            track_mask = track_mask_list[0][i]
 
     def _step(self, batch, model: nn.Module, phase: str, loss_meters: dict):
         """

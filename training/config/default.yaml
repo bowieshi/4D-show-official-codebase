@@ -59,6 +59,9 @@ data:
           split: train
           BEDLAM_DIR: /mnt/kostas_home/boaoshi/bedlam_decompress
           VIT_FEATURE_PATH: /home/boaoshi/vggt/scripts/vit_feature
+        - _target_: data.datasets.bedlam.BEDLAM2Dataset
+          split: train
+          BEDLAM_DIR: /mnt/kostas-graid/datasets/boaoshi/train_dataset
   val:
     _target_: data.dynamic_dataloader.DynamicTorchDataset
     num_workers: ${num_workers}
@@ -98,6 +101,9 @@ data:
           split: test
           BEDLAM_DIR: /mnt/kostas_home/boaoshi/bedlam_decompress
           VIT_FEATURE_PATH: /home/boaoshi/vggt/scripts/vit_feature
+        - _target_: data.datasets.bedlam.BEDLAM2Dataset
+          split: test
+          BEDLAM_DIR: /mnt/kostas-graid/datasets/boaoshi/train_dataset
 
 logging:
   log_dir: logs
