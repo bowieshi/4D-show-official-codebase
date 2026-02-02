@@ -9,10 +9,24 @@ from typing import Callable, Optional
 from hydra.utils import instantiate
 import random
 import numpy as np
+import torch
 from torch.utils.data import DataLoader, Dataset, DistributedSampler, IterableDataset, Sampler
 from abc import ABC, abstractmethod
 
 from .worker_fn import get_worker_init_fn
+
+def collate(batch):
+    out = {}
+    for k in batch[0]:
+        values = [b[k] for b in batch]
+        if k in ["smplx_params_world_list", "smplx_params_camera_list", "gender_list", "human_mask_list"]:
+            out[k] = values  # fallback to list
+        else:
+            try:
+                out[k] = torch.stack(values)
+            except:
+                out[k] = values
+    return out
 
 class DynamicTorchDataset(ABC):
     def __init__(
@@ -35,7 +49,7 @@ class DynamicTorchDataset(ABC):
         self.shuffle = shuffle
         self.pin_memory = pin_memory
         self.drop_last = drop_last
-        self.collate_fn = collate_fn
+        self.collate_fn = collate
         self.worker_init_fn = worker_init_fn
         self.persistent_workers = persistent_workers
         self.seed = seed

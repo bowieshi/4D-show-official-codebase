@@ -11,6 +11,7 @@ import os
 import logging
 from glob import glob
 import sys
+sys.path.append('/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR')
 
 import cv2
 import random
@@ -22,20 +23,8 @@ import pickle
 
 from data.dataset_util import *
 from data.base_dataset import BaseDataset
-sys.path.append("/home/boaoshi/vggt")
+# sys.path.append("/home/boaoshi/vggt")
 # from hmr4d.utils.preproc import Extractor
-
-from collections import defaultdict
-
-def group_by_sequence(imgname):
-    groups = defaultdict(list)
-
-    for x in imgname:
-        seq = x.split('/')[0]   # "seq_000000"
-        groups[seq].append(x)
-
-    # convert dict to list of lists (if needed)
-    return list(groups.values())
 
 def axis_angle_to_rotation_matrix(axis_angle):
     """
@@ -170,17 +159,50 @@ train_seq = [
     "20250113_1_250_rome_vcam", 
     "20250114_4-5_250_chemicalplant_dolly_zoom", 
     "20250123_1_250_chemicalplant_vcamego", 
+    "20250218_2-3_250_middleeast_upperbody", 
     "20250131_1_250_ai1102_vcamego", 
     "20250206_4-7_250_yakohama_vcamego_approach", 
     "20250211_1_250_ai1105_upperbody", 
-]
-test_seq = [
     "20250212_1_250_yakohama_upperbody", 
-    "20250214_1_250_chemicalplant_upperbody", 
-    "20250218_2-3_250_middleeast_upperbody", 
+    "20250214_1_250_chemicalplant_upperbody"
+]
+
+# depth_seq = [
+#     "20240806_1_250_ai1101_vcam", 
+# 20240808_1_250_ai1105_vcam
+# 20240809_1_250_ai1102_vcam                                                                                                                                           
+# 20240813_1_250_ai1004_tracking                                                                                                                                       
+# 20241001_5-10_250_busstation_orbit_zoom                                                                                                                              
+# 20241114_1_4619_hdri                                                                                                                                                 
+# 20241204_1_2120_hdri                                                                                                                                                 
+# 20241210_5-10_250_rome_dollyz_zoom                                                                                                                                   
+# 20241211_5-10_250_rome_orbit_zoom                                                                                                                                    
+# 20241212_5-10_250_rome_dolly_zoom                                                                                                                                    
+# 20241213_1_250_rome_tracking                                                                                                                                         
+# 20241217_1_250_rome_vcam                                                                                                                                             
+# 20241219_5_250_chemicalplant_dollyz_zoom                                                                                                                             
+# 20250103_1_250_rome_vcam                                                                                                                                             
+# 20250110_1_250_chemicalplant_vcam                                                                                                                                    
+# 20250113_1_250_rome_vcam                                                                                                                                             
+# 20250114_4-5_250_chemicalplant_dolly_zoom                                                                                                                            
+# 20250123_1_250_chemicalplant_vcamego                                                                                                                                 
+# 20250131_1_250_ai1102_vcamego                                                                                                                                        
+# 20250206_4-7_250_yakohama_vcamego_approach                                                                                                                           
+# 20250211_1_250_ai1105_upperbody                                                                                                                                      
+# 20250212_1_250_yakohama_upperbody                                                                                                                                    
+# 20250214_1_250_chemicalplant_upperbody                                                                                                                               
+# 20250218_2-3_250_middleeast_upperbody
+# ]
+test_seq = [
     "20250219_3-4_250_middleeast_vcam_approach"
 ]
 
+def read_mask_image(mask_path):
+    mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
+    if mask is None:
+        raise ValueError(f"Failed to read mask from {mask_path}")
+    mask = (mask > 127).astype(np.uint8)
+    return mask
 
 def read_rgb_image(image_path):
     color_bgr = cv2.imread(image_path, cv2.IMREAD_COLOR)
@@ -189,18 +211,12 @@ def read_rgb_image(image_path):
     color_rgb = cv2.cvtColor(color_bgr, cv2.COLOR_BGR2RGB) # if RGB images are used
     return color_rgb
 
-def read_exr_file(exr_path):
-    """ 
-    Load an EXR file and return a dictionary:
-        {
-            'ActorHitProxyMask00': HxW uint32 (object ID mask),
-            'FinalImageMovieRenderQueue_WorldDepth': HxW float32,
-            'SomeColorLayer': HxWx3 float32,
-            ...
-        }
-    ActorHitProxyMask layers are decoded into integer masks automatically.
-    Other layers are loaded as float32 arrays, stacking RGBA channels if present.
+def read_exr_depth(exr_path):
     """
+    Reads BEDLAM2 EXR depth file and returns HxW float32 depth array.
+    Depth is stored in FinalImageMovieRenderQueue_WorldDepth.R (float16).
+    """
+
     exr = OpenEXR.InputFile(exr_path)
     header = exr.header()
 
@@ -208,47 +224,23 @@ def read_exr_file(exr_path):
     W = dw.max.x - dw.min.x + 1
     H = dw.max.y - dw.min.y + 1
 
-    pt = Imath.PixelType(Imath.PixelType.FLOAT)
-    channels = list(header['channels'].keys())
+    # half float (16-bit)
+    pt_half = Imath.PixelType(Imath.PixelType.HALF)
 
-    # Group channels by layer
-    layers = {}
-    for ch in channels:
-        if '.' in ch:
-            layer, chan = ch.rsplit('.', 1)
-        else:
-            layer, chan = ch, ch
-        raw = exr.channel(ch, pt)
-        arr = np.frombuffer(raw, dtype=np.float32).reshape(H, W)
-        layers.setdefault(layer, {})[chan] = arr
+    # depth layer name for bedlam2
+    layer_name = "FinalImageMovieRenderQueue_WorldDepth"
 
-    output = {}
+    # default channel name convention is layer.channel (e.g depth.R)
+    depth_channel = f"{layer_name}.R"
 
-    for layer, chans in layers.items():
-        if layer.startswith("ActorHitProxyMask"):
-            # decode 4-channel RGBA to uint32
-            R = chans.get('R', np.zeros((H, W), dtype=np.uint32)).astype(np.uint32)
-            G = chans.get('G', np.zeros((H, W), dtype=np.uint32)).astype(np.uint32)
-            B = chans.get('B', np.zeros((H, W), dtype=np.uint32)).astype(np.uint32)
-            A = chans.get('A', np.zeros((H, W), dtype=np.uint32)).astype(np.uint32)
-            mask = R + (G << 8) + (B << 16) + (A << 24)
-            output[layer] = mask
-        else:
-            # reassemble channels into HxWxC
-            order = []
-            for c in ['R','G','B','A']:
-                if c in chans:
-                    order.append(chans[c])
-            if len(order) == 0:
-                # fallback for unusual channel names
-                stacked = np.stack(list(chans.values()), axis=-1)
-                output[layer] = stacked
-            elif len(order) == 1:
-                output[layer] = order[0]
-            else:
-                output[layer] = np.stack(order, axis=-1)
+    if depth_channel not in header['channels']:
+        raise KeyError(f"Depth channel not found in EXR: {depth_channel}")
 
-    return depth_image, mask_image
+    # read as float16 then convert
+    raw = exr.channel(depth_channel, pt_half)
+    depth = np.frombuffer(raw, dtype=np.float16).reshape(H, W).astype(np.float32)
+
+    return depth / 100.0
 
 def check_human_visibility(centers, width=1280, height=720):
     # center should be in the midlle square of image
@@ -264,12 +256,33 @@ def check_human_visibility(centers, width=1280, height=720):
     visible_mask = np.ones_like(visible_mask, dtype=bool)
     return visible_mask
 
+def padding_human(data, target_len):
+    """
+    Pad human data to target length with zeros.
+    """
+    data = np.array(data)
+    return data
+    cur_len = data.shape[0]
+    if cur_len >= target_len:
+        return data[:target_len]
+    else:
+        if data.ndim == 1:
+            pad_width = (0, target_len - cur_len)
+        elif data.ndim == 2:
+            pad_width = ((0, target_len - cur_len), (0, 0))
+        elif data.ndim == 3:
+            pad_width = ((0, target_len - cur_len), (0, 0), (0, 0))
+        else:
+            raise ValueError("Unsupported data dimension for padding.")
+        padded_data = np.pad(data, pad_width, mode='constant', constant_values=0)
+        return padded_data
+
 class BEDLAM2Dataset(BaseDataset):
     def __init__(
         self,
         common_conf,
         split: str = "train",
-        BEDLAM2_DIR: str = "/mnt/kostas-graid/datasets/boaoshi/train_dataset/bedlam2",
+        BEDLAM2_DIR: str = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2",
         min_num_images: int = 20,
         len_train: int = 100000,
         len_test: int = 10000,
@@ -294,6 +307,8 @@ class BEDLAM2Dataset(BaseDataset):
         self.training = common_conf.training
         self.get_nearby = common_conf.get_nearby
         self.load_depth = common_conf.load_depth
+        self.load_mask = True
+        #  common_conf.load_mask
         self.inside_random = common_conf.inside_random
         self.allow_duplicate_img = common_conf.allow_duplicate_img
 
@@ -321,21 +336,25 @@ class BEDLAM2Dataset(BaseDataset):
 
         self.BEDLAM2_DIR = BEDLAM2_DIR
 
-        self.images_dir = os.path.join(BEDLAM2_DIR, "train_data")
-        self.label_path = os.path.join(BEDLAM2_DIR, "proccessed_labels")
-        self.category_list = os.listdir(self.images_dir)
+        self.images_dir = os.path.join(BEDLAM2_DIR)
+        self.label_path = os.path.join(BEDLAM2_DIR, "..", "bedlam2_labels_final")
+        self.category_list = os.listdir(self.label_path)
         self.imgnames = {}
         self.scales = {}
         self.centers = {}
-        self.body_poses = {}
+        self.poses_world = {}
+        self.poses_cam = {}
         self.betas = {}
         self.cam_ints = {}
-        self.keypoints = {}
+        self.gtkps2d = {}
+        self.gtkps3d = {}
         self.lengths = {}
         self.cam_exts = {}
-        self.trans_cams = {}
-        self.visible_mask = {}
+        self.trans_world = {}
+        self.trans_cam = {}
+        self.genders = {}
         self.sequence_list = []
+        self.human_id = {}
         print("category_list: ", self.category_list)
 
         # ['imgname', 'center', 'scale', 'pose_cam', 'pose_world', 'shape', 'trans_cam', 'trans_world', 'gtkps', 'cam_int', 'cam_ext', 'gender', 'lh_c', 'rh_c', 'lh_s', 'rh_s', 'proj_verts', 'hand_det_conf']
@@ -343,52 +362,56 @@ class BEDLAM2Dataset(BaseDataset):
         for category in self.category_list:
             if category not in self.split_name_list:
                 continue
-            data = np.load(os.path.join(self.label_path, category + ".npz"), allow_pickle=True)
-            imgname = data['imgname']
-            seq_list = group_by_sequence(imgname)
-            
-            for i, img_names in enumerate(seq_list):
-                seq_name = category + "_" + img_names[0].split("/")[0]
-                # if (data['center'].shape[0] < 5):
-                #     continue
-                # if "closeup" in seq_name:
-                #     height, width = (1280, 720)
-                # else:
-                #     height, width = (720, 1280)
-                # visible_mask = check_human_visibility(data['center'], width, height)
-                # if (visible_mask.sum() < 5):
-                #     continue
-                self.sequence_list.append(seq_name)
-                # self.visible_mask[seq_name] = visible_mask
-                # self.imgnames[seq_name] = data['imgname']
-                self.scales[seq_name] = data['scale']
-                self.centers[seq_name] = data['center']
-                if 'pose_cam' in data:
-                    self.body_poses[seq_name] = data['pose_cam'][:, :NUM_PARAMS_SMPL * 3].astype(np.float) #Change 24
-                elif 'pose' in data:
-                    self.body_poses[seq_name] = data['pose'][:, :NUM_PARAMS_SMPL * 3].astype(np.float) #Change 24
-                else:
-                    self.body_poses[seq_name] = np.zeros((len(self.imgnames[seq_name]), NUM_PARAMS_SMPL*3), dtype=np.float32)
-                # axis-angle to rotation 6d
-                self.body_poses[seq_name] = axis_angle_to_rotation_6d(self.body_poses[seq_name].reshape(-1, NUM_PARAMS_SMPL, 3)).reshape(-1, NUM_PARAMS_SMPL * 6)
-
-                self.betas[seq_name] = data['shape'].astype(np.float)[:,:NUM_BETAS]
-                self.cam_ints[seq_name] = data['cam_int']
-                self.keypoints[seq_name] = data['gtkps'][:,:NUM_JOINTS]
-                self.lengths[seq_name] = self.scales[seq_name].shape[0]
-                if 'cam_ext' in data:
-                    self.cam_exts[seq_name] = data['cam_ext']
-                else:
-                    print("warning: cam_ext not in data!")
-                    self.cam_exts[seq_name] = np.zeros((self.imgnames[seq_name].shape[0], 4, 4))
-
-                #Only for BEDLAM and AGORA
-                if 'trans_cam' in data:
-                    self.trans_cams[seq_name] = data['trans_cam'] + data['cam_ext'][:, :, 3][:, :3]
-                    # self.trans_cams[seq_name] = np.zeros_like(self.trans_cams[seq_name])
-                else:
-                    self.trans_cams[seq_name] = np.zeros((self.imgnames[seq_name].shape[0],3))
+            exr_path = os.path.join(self.images_dir, category, "exr_depth")
+            if not os.path.exists(exr_path):
+                continue
+            print(category)
+            seq_list = os.listdir(os.path.join(self.label_path, category))
+            for seq in seq_list:
+                seq_name = category + "_" + seq[:10]
+                data = np.load(os.path.join(self.label_path, category, seq), allow_pickle=True)
                 
+                human_info = data['human_info']
+                if len(human_info) == 0:
+                    continue
+                    
+                if self.sequence_list.count(seq_name) == 0:
+                    self.sequence_list.append(seq_name)
+                    self.imgnames[seq_name] = data['imgname']
+                    self.cam_ints[seq_name] = data['cam_int']
+                    self.cam_exts[seq_name] = data['cam_ext']
+                    self.lengths[seq_name] = self.cam_ints[seq_name].shape[0]
+                
+                if self.human_id.get(seq_name) is None:
+                    self.human_id[seq_name] = []
+                
+                self.genders[seq_name] = []
+                self.betas[seq_name] = []
+                self.poses_cam[seq_name] = []
+                self.poses_world[seq_name] = []
+                self.trans_cam[seq_name] = []
+                self.trans_world[seq_name] = []
+                self.gtkps3d[seq_name] = []
+                self.gtkps2d[seq_name] = []
+                self.centers[seq_name] = []
+                self.scales[seq_name] = []
+                
+                for human_dict in human_info:
+                    human_id = human_dict['human_id']
+                    self.human_id[seq_name].append(human_id)
+                    self.genders[seq_name].append(human_dict["genders"])
+
+                    self.betas[seq_name].append(padding_human(np.array(human_dict["betas"]).astype(np.float32), self.lengths[seq_name]))
+                    self.poses_cam[seq_name].append(padding_human(np.array(human_dict['poses_cam']).astype(np.float32), self.lengths[seq_name]))
+                    self.poses_world[seq_name].append(padding_human(np.array(human_dict["poses_world"]).astype(np.float32), self.lengths[seq_name]))
+                    self.trans_cam[seq_name].append(padding_human(human_dict["trans_cam"], self.lengths[seq_name]))
+                    self.trans_world[seq_name].append(padding_human(human_dict["trans_world"], self.lengths[seq_name]))
+                    # self.gtkps3d[seq_name].append(padding_human(np.array(human_dict["gtkps3d"])[:,:NUM_JOINTS], self.lengths[seq_name]))
+                    # self.gtkps2d[seq_name].append(padding_human(np.array(human_dict["gtkps2d"])[:,:NUM_JOINTS], self.lengths[seq_name]))
+                    self.centers[seq_name].append(padding_human(human_dict["centers"], self.lengths[seq_name]))
+                    self.scales[seq_name].append(padding_human(human_dict["scales"], self.lengths[seq_name]))
+
+            
         logging.info(f'Loaded BEDLAM dataset, num samples {len(self.sequence_list)}')
         print(f'Loaded BEDLAM dataset, num samples {len(self.sequence_list)}')
         self.len_train = len(self.sequence_list)
@@ -424,18 +447,10 @@ class BEDLAM2Dataset(BaseDataset):
             seq_name = self.sequence_list[seq_index]
 
         if ids is None:
-            # seq_len = np.random.randint(10, 40)  # choose length between 20 and 40
             seq_len = img_per_seq
-            # seq_len = 10
-            # seq_len = min(seq_len, self.lengths[seq_name])
-            valid_idx = np.nonzero(self.visible_mask[seq_name])[0]
-            start_idx = np.random.randint(0, valid_idx.shape[0] - seq_len + 1)
+            seq_len = min(seq_len, self.lengths[seq_name])
+            start_idx = np.random.randint(0, self.lengths[seq_name] - seq_len + 1)
             ids = np.arange(start_idx, start_idx + seq_len)
-            ids = valid_idx[ids]
-            assert self.visible_mask[seq_name][ids].all()
-            # ids = np.random.choice(
-            #     len(metadata), img_per_seq, replace=self.allow_duplicate_img
-            # )
 
         target_image_shape = self.get_target_shape(aspect_ratio)
 
@@ -447,23 +462,22 @@ class BEDLAM2Dataset(BaseDataset):
         extrinsics = []
         intrinsics = []
         original_sizes = []
-        smpl_params_list = []
-        bbx_xys_list = []
-        kp2d_list = []
-        vit_feature_list = []
-
-        category_name, sequence_name, human_id = seq_name[:-14], seq_name[-13:-3], seq_name[-2:]
-        vit_feature_file = os.path.join(self.vit_feature_path, category_name, sequence_name + "_" + human_id + ".pkl")
-        vit_feature = pickle.load(open(vit_feature_file, "rb"))
-
+        smplx_params_camera_dict = {}
+        smplx_params_world_dict = {}
+        human_mask_dict = {}
+        # bbx_xys_list = []
+        # kp2d_list = []
+        category_name, sequence_name = seq_name[:-11], seq_name[-10:]
         for i in ids:
-            color_image_path = osp.join(self.images_dir, category_name, "png", sequence_name, sequence_name + f"_{i:04d}.png")
-
+            view_index = i * 5
+            color_image_path = osp.join(self.images_dir, category_name, "png", sequence_name, sequence_name + f"_{view_index:04d}.png")
             image = read_rgb_image(color_image_path)
-
-            if self.load_depth:
-                exr_path = osp.join(self.images_dir, category_name, "exr", sequence_name, sequence_name + f"_{i:04d}_depth.exr")
-                depth_map, mask_image = read_exr_file(exr_path, 1.0)
+            
+            exr_path = osp.join(self.images_dir, category_name, "exr_depth", sequence_name, sequence_name + f"_{view_index:04d}.exr")
+            if self.load_depth and os.path.exists(exr_path):
+                depth_map = read_exr_depth(exr_path)
+                if depth_map.shape != image.shape[:2]:
+                    depth_map = np.rot90(depth_map, k=-1)
 
                 depth_map = threshold_depth_map(
                     depth_map, min_percentile=-1, max_percentile=98
@@ -471,20 +485,63 @@ class BEDLAM2Dataset(BaseDataset):
                 if depth_map.shape != image.shape[:2]:
                     # reshape depth map to match image size
                     depth_map = cv2.resize(depth_map, (image.shape[1], image.shape[0]), interpolation=cv2.INTER_NEAREST)
+                point_mask = (depth_map > 0) & (depth_map < 50.0)
             else:
-                depth_map = None
+                depth_map = np.zeros_like(image[:, :, 0], dtype=np.float32)
+                point_mask = np.zeros_like(image[:, :, 0], dtype=bool)
+            
+            mask_list = []
+            for human_id in self.human_id[seq_name]:
+                smplx_params_each_world = np.concatenate([self.poses_world[seq_name][human_id][i], self.trans_world[seq_name][human_id][i], self.betas[seq_name][human_id][i]], axis=0)
+                smplx_params_each_camera = np.concatenate([self.poses_cam[seq_name][human_id][i], self.trans_cam[seq_name][human_id][i], self.betas[seq_name][human_id][i]], axis=0)
 
+                if self.load_mask:
+                    mask_hair_path = os.path.join(self.images_dir, category_name, "exr_layers", "masks", seq_name[-10:], seq_name[-10:] + f"_{view_index:04d}_{human_id:02}_hair.png")
+                    mask_body_path = os.path.join(self.images_dir,category_name, "exr_layers", "masks", seq_name[-10:], seq_name[-10:] + f"_{view_index:04d}_{human_id:02}_body.png")
+                    mask_clothing_path = os.path.join(self.images_dir, category_name, "exr_layers", "masks", seq_name[-10:], seq_name[-10:] + f"_{view_index:04d}_{human_id:02}_clothing.png")
+                    mask_hair, mask_body, mask_clothing = None, None, None
+                    if os.path.exists(mask_hair_path):
+                        mask_hair = read_mask_image(mask_hair_path)
+                        if mask_hair.shape != image.shape[:2]:
+                            mask_hair = np.rot90(mask_hair, k=-1)
+                    else:
+                        mask_hair = np.zeros(image.shape[:2], dtype=np.uint8)
+                    if os.path.exists(mask_body_path):
+                        mask_body = read_mask_image(mask_body_path)
+                        if mask_body.shape != image.shape[:2]:
+                            mask_body = np.rot90(mask_body, k=-1)
+                    else:
+                        mask_body = np.zeros(image.shape[:2], dtype=np.uint8)
+                    if os.path.exists(mask_clothing_path):
+                        mask_clothing = read_mask_image(mask_clothing_path)
+                        if mask_clothing.shape != image.shape[:2]:
+                            mask_clothing = np.rot90(mask_clothing, k=-1)
+                    else:
+                        mask_clothing = np.zeros(image.shape[:2], dtype=np.uint8)
+                    
+                    # print("mask_hair: ", mask_hair.shape, "mask_hair: ", mask_hair_path)
+                    # print("mask_body: ", mask_body.shape, "mask_body: ", mask_body_path)
+                    # print("mask_clothing: ", mask_clothing.shape, "mask_clothing: ", mask_clothing_path)
+
+                    mask_human = np.clip(mask_hair + mask_body + mask_clothing, 0, 1)
+                    if smplx_params_world_dict.get(human_id) is None:
+                        smplx_params_world_dict[human_id] = []
+                        smplx_params_camera_dict[human_id] = []
+                        human_mask_dict[human_id] = []
+                    
+                    smplx_params_world_dict[human_id].append(smplx_params_each_world)
+                    smplx_params_camera_dict[human_id].append(smplx_params_each_camera)
+                    mask_list.append(mask_human)
+            
             original_size = np.array(image.shape[:2])
             extri_opencv = np.array(self.cam_exts[seq_name][i][:3, :])
             intri_opencv = np.array(self.cam_ints[seq_name][i])
-            smpl_params = np.concatenate([self.body_poses[seq_name][i], self.trans_cams[seq_name][i], self.betas[seq_name][i]], axis=0)
-            # print("smpl_params: ", self.body_poses[seq_name][i].shape, self.trans_cams[seq_name][i].shape, self.betas[seq_name][i].shape)
-            bbx_xys = np.concatenate([self.centers[seq_name][i], np.array([self.scales[seq_name][i]])], axis=0)
-            kp2d = self.keypoints[seq_name][i][openpose2coco_mapping]
-            # 20221020_3-8_250_highbmihand_zoom_highSchoolGym_a/seq_000233_02.npz
+            # bbx_xys = np.concatenate([self.centers[seq_name][i], np.array([self.scales[seq_name][i]])], axis=0)
+            # kp2d = self.keypoints[seq_name][i][openpose2coco_mapping]
             (
                 image,
                 depth_map,
+                mask_list, 
                 extri_opencv,
                 intri_opencv,
                 world_coords_points,
@@ -496,15 +553,17 @@ class BEDLAM2Dataset(BaseDataset):
             ) = self.process_one_image(
                 image,
                 depth_map,
+                mask_list,
                 extri_opencv,
                 intri_opencv,
                 original_size,
                 target_image_shape,
-                bbx_xys, 
-                kp2d, 
+                None,
+                None, 
                 filepath=osp.join(self.images_dir, category_name, "png", sequence_name),
             )
-            # print("bbx_xys: ", bbx_xys[0], bbx_xys[1], bbx_xys[2] * 200)
+            for human_id, mask in zip(self.human_id[seq_name], mask_list):
+                human_mask_dict[human_id].append(mask)
 
             images.append(image)
             depths.append(depth_map)
@@ -514,15 +573,16 @@ class BEDLAM2Dataset(BaseDataset):
             world_points.append(world_coords_points)
             point_masks.append(point_mask)
             original_sizes.append(original_size)
-            smpl_params_list.append(smpl_params)
-            bbx_xys_list.append(bbx_xys)
-            kp2d_list.append(kp2d)
-            vit_feature_list.append(vit_feature)
-
+        
         set_name = "bedlam"
-        # vit_features = self.extractor.extract_video_features(images, bbx_xys)
-        # (N, 1024)
-        # vit_feature_list = np.stack(vit_feature_list, axis=0)
+
+        # for i in range(len(images)):
+        #     os.makedirs("output/images", exist_ok=True)
+        #     cv2.imwrite("output/images/debug_images_{}.png".format(i), images[i][:, :, ::-1] * 255)
+
+        # for i in range(len(depths)):
+        #     os.makedirs("output/depth", exist_ok=True)
+        #     cv2.imwrite("output/depth/debug_depth_{}.png".format(i), depths[i] / np.max(depths[i]) * 255)
 
         batch = {
             "seq_name": set_name + "_" + seq_name,
@@ -536,9 +596,11 @@ class BEDLAM2Dataset(BaseDataset):
             "world_points": world_points,
             "point_masks": point_masks,
             "original_sizes": original_sizes,
-            # "smpl_params": smpl_params_list,
+            "smplx_params_world_list": np.array(list(smplx_params_world_dict.values())), # (views, num_humans, param_dim)
+            "smplx_params_camera_list": np.array(list(smplx_params_camera_dict.values())), 
+            "human_mask_list": np.array(list(human_mask_dict.values())), 
+            "view_index": np.arange(len(extrinsics)),
             # "bbx_xys": bbx_xys_list, 
-            # "vit_feature": vit_feature_list, 
             # "kp2d": kp2d_list
         }
         # extrinsics:  (10, 4, 4)
@@ -550,11 +612,11 @@ class BEDLAM2Dataset(BaseDataset):
         # kp2d:  (10, 17, 3)
         return batch
 
-
 import argparse
 from hydra import initialize, compose
 from omegaconf import DictConfig, OmegaConf
 if __name__ == "__main__":
+    random.seed(1)
 
     parser = argparse.ArgumentParser(description="Train model with configurable YAML file")
     parser.add_argument(
@@ -567,44 +629,143 @@ if __name__ == "__main__":
 
     with initialize(version_base=None, config_path="config"):
         cfg = compose(config_name=args.config)
-    bedlam_dataset = BEDLAM2Dataset(
+    bedlam2_dataset = BEDLAM2Dataset(
         common_conf=cfg.data.train.common_config,
         split="train",
-        BEDLAM2_DIR="/mnt/kostas-graid/datasets/boaoshi/train_dataset/bedlam2",
+        BEDLAM2_DIR="/vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2",
         min_num_images=24,
         len_train=100000,
         len_test=10000,
     )
     
-    num_workers = 30  # adjust based on your CPU cores
-    batch_size = 1    # load one item per worker
-    # from torch.utils.data import DataLoader
-    # loader = DataLoader(
-    #     behave_dataset,
-    #     batch_size=batch_size,
-    #     num_workers=num_workers,
-    #     shuffle=False,
-    #     collate_fn=lambda x: x[0],  # because your dataset returns dicts
-    # )
+    num_workers = 1  # adjust based on your CPU cores
+    batch_size = 10    # load one item per worker
 
-    # # --- iterate over dataset in parallel ---
-    # for i, batch in enumerate(loader):
-    #     try:
-    #         print(
-    #             f"batch: {i} | seq_name: {batch['seq_name']} | frame_num: {batch['frame_num']}"
-    #         )
-    #     except Exception as e:
-    #         print(f"❌ Error in batch {i}: {e}")
-    for i in range(len(bedlam_dataset)):
-        batch = bedlam_dataset[(i, None, 1.0)]
-        print("batch: ", i, " seq_name: ", batch["seq_name"], " frame_num: ", batch["frame_num"])
-        # print("smpl_params: ", batch["smpl_params"])
-    # batch = behave_dataset.get_data(seq_index=0, img_per_seq=4)
-    # pcl = batch["cam_points"][0].reshape(-1, 3)
-    # print(pcl.shape)
-    # pcd = o3d.geometry.PointCloud()
-    # pcd.points = o3d.utility.Vector3dVector(pcl)
-    # o3d.io.write_point_cloud("output.ply", pcd)
-    # print("✅ Saved point cloud to output.ply")
+    class IndexWrapper:
+        def __init__(self, dataset, img_per_seq, aspect_ratio):
+            self.dataset = dataset
+            self.img = img_per_seq
+            self.ar = aspect_ratio
+
+        def __len__(self):
+            return len(self.dataset)
+
+        def __getitem__(self, idx):
+            return self.dataset[(idx, self.img, self.ar)]
+    from torch.utils.data import DataLoader
+    loader = DataLoader(IndexWrapper(bedlam2_dataset, 4, 1.0), batch_size=12, shuffle=False)
+
+    import torch
+    from densepose.smplx_utils import create_smplx_model, get_smplx_mesh, render_mesh_open3d, save_vis_rgb, save_vis_mask, save_overlay_vis, visualize_full
+    smplx_model_folder = '/vast/projects/lingjie6/egocentric-video-model/boaoshi/BEDLAM/data_processing/bedlam_data/body_models/smplx_neutral_head/models_lockedhead/smplx'
+    smplx_models = create_smplx_model(smplx_model_folder)
+    for batch in loader:
+        print("seq_name: ", batch['seq_name'])        
+        extrinsic = torch.stack([torch.stack([e.squeeze(0) for e in row], dim=0) for row in batch["extrinsics"]], dim=0)
+        extrinsic = torch.cat([extrinsic, torch.tensor([0, 0, 0, 1]).view(1, 1, 1, 4).repeat(extrinsic.shape[0], extrinsic.shape[1], 1, 1)], dim=2)
+        # append homogeneous row
+        intrinsic = torch.stack([torch.stack([e.squeeze(0) for e in row], dim=0) for row in batch["intrinsics"]], dim=0)
+
+        # smplx_params = batch["smplx_params_world_list"][0][0]
+        # gender = batch["gender_list"]
+        # device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        # human_mask_list = batch['human_mask_list'][0][0]
+        # batch["images"] = np.stack(batch["images"], axis=0)  # (views, H, W, 3)
+        # batch["images"] = batch["images"].transpose(1, 0, 2, 3, 4)  # (views, H, W, 3)
+        # rgb_gt = batch["images"][0]
+        # for i in range(smplx_params.shape[0]):
+        #     verts, faces = get_smplx_mesh(smplx_params[i].unsqueeze(0), gender[i], smplx_models)
+        #     rgb, depth = render_mesh_open3d(
+        #         verts=verts[0],
+        #         faces=faces,
+        #         color=None, 
+        #         intrinsic=intrinsic[i][0],
+        #         extrinsic=extrinsic[i][0],
+        #         res=(518, 518),
+        #     )
+        #     save_vis_rgb(rgb_gt[i].astype(np.uint8), f"output/rgb", f"debug_human{i}.png")
+        #     save_vis_rgb(rgb.astype(np.uint8), f"output/smplx_vis", f"rgb{i}.png")
+        #     save_vis_mask(human_mask_list[i].detach().cpu().numpy(), f"output/smplx_mask", f"debug_human{i}_mask.png")
+        
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        extrinsic = torch.eye(4).unsqueeze(0).unsqueeze(0).repeat(extrinsic.shape[0], extrinsic.shape[1], 1, 1).detach().cpu().numpy()
+        smplx_params = batch["smplx_params_camera_list"][0][0]
+
+        print("len smplx_params: ", len(batch["smplx_params_camera_list"]))
+        print("smplx_params shape: ", len(batch["smplx_params_camera_list"][0]))
+        gender = batch["gender_list"] # torch.Size([B, H])
+        human_mask_list = batch['human_mask_list'][0][0]
+        batch["images"] = np.stack(batch["images"], axis=0)  # (views, H, W, 3)
+        batch["images"] = batch["images"].transpose(1, 0, 2, 3, 4)  # (views, H, W, 3)
+        rgb_gt = batch["images"][0]
+        # batch["smplx_params_camera_list"] (B, H, S, 184)
+        # intrinsic:  torch.Size([S, B, 3, 3])                                                                                                                                                                
+        # smplx_params:  torch.Size([4, 184])
+
+        # batch t
+        t = 0
+        for i in range(smplx_params.shape[0]):
+            print("gender !!!!!!: ", gender[0])
+            verts, faces = get_smplx_mesh(smplx_params[i].unsqueeze(0), "neutral", smplx_models)
+            rgb, depth = render_mesh_open3d(
+                verts=verts[0],
+                faces=faces,
+                color=None, 
+                intrinsic=intrinsic[i][0],
+                extrinsic=extrinsic[i][0],
+                res=(720, 1280),
+            )
+            rendered_human_overlay = visualize_full(rgb_gt[i].astype(np.uint8), verts[0], faces, intrinsic[i][0][0][0])
+            save_vis_rgb(rendered_human_overlay, f"output/pyrender", f"debug_human{i}.png")
+            save_vis_rgb(rgb_gt[i].astype(np.uint8), f"output/rgb", f"debug_human{i}.png")
+            save_vis_rgb(rgb.astype(np.uint8), f"output/smplx_vis", f"rgb{i}.png")
+            save_vis_mask(human_mask_list[i].detach().cpu().numpy(), f"output/smplx_mask", f"debug_human{i}_mask.png")
+            save_overlay_vis(rgb_gt[i], rgb.astype(np.uint8), f"output/overlay", f"overlay_human{i}.png")
+
+
+
+        # smplx_params_transformed = transform_smplx(
+        #     smplx_params, gender, ext_0, smplx_models
+        # )
+        cam_points = batch["cam_points"]
+        world_points = batch["world_points"]
+        os.makedirs("output", exist_ok=True)
+        for i in range(len(cam_points)):
+            pts = cam_points[i].reshape(-1, 3)
+            # save points to ply file
+            ply_path = f"output/bedlam2_cam_points_seq{batch['seq_name']}_view{i}.ply"
+            trimesh.points.PointCloud(pts).export(ply_path)
+            print("Saved cam points to ", ply_path)
+        
+        for i in range(len(world_points)):
+            pts = world_points[i].reshape(-1, 3)
+            # transform to homogeneous
+            # pts = np.concatenate([pts, np.ones((pts.shape[0], 1))], axis=1)
+            # pts_cam = (ext_0 @ pts.T).T[:, :3].squeeze(2)
+            ply_path = f"output/bedlam2_world_points_seq{batch['seq_name']}_view{i}.ply"
+            trimesh.points.PointCloud(pts).export(ply_path)
+            print("Saved world points to ", ply_path)
+
+        # ext_0_reversed (4, 4) -> (4, 1, 4, 4) broadcast to ext shape
+        ext_0 = ext_0[None, ...]   # (1,1,4,4)
+        ext_0 = np.broadcast_to(ext_0, ext.shape)
+
+        visualize_smplx(ext_0, intrinsic, smplx_params, smplx_models, gender, batch["images"], img_save_path="output/smplx_vis/")
+        os.makedirs("output/masks", exist_ok=True)
+        for view, mask_list in enumerate(batch['human_mask_list']):
+            for i, mask in enumerate(mask_list):
+                print("mask: ", mask.shape)
+                print("mask shape:", mask.shape, "dtype:", mask.dtype, "min/max:", mask.min().item(), mask.max().item())
+                cv2.imwrite(
+                    f"output/masks/debug_mask_human_{batch['seq_name']}_{view}_{i}.png", (mask.squeeze(0) * 255).numpy().astype(np.uint8)
+                )
+        os.makedirs("output/images", exist_ok=True)
+        for view, image in enumerate(batch['images']):
+            print("image shape:", image.shape, "dtype:", image.dtype, "min/max:", image.min().item(), image.max().item())
+            cv2.imwrite(
+                f"output/images/debug_image_{batch['seq_name']}_{view}.png", cv2.cvtColor((image.reshape(518, 518, 3).numpy() * 255).astype(np.uint8), cv2.COLOR_RGB2BGR)
+            )
+
+
 
 # python -m data.datasets.bedlam2 --config default.yaml

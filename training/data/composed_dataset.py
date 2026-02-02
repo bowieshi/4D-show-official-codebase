@@ -108,7 +108,7 @@ class ComposedDataset(Dataset, ABC):
         # Convert numpy arrays to tensors
         images = torch.from_numpy(np.stack(batch["images"]).astype(np.float32)).contiguous()
         # Normalize images from [0, 255] to [0, 1]
-        images = images.permute(0,3,1,2).to(torch.get_default_dtype()).div(255)
+        images = images.permute(0,3,1,2).to(torch.get_default_dtype()).div(255.0)
 
         # Convert other data to tensors with appropriate types
         depths = torch.from_numpy(np.stack(batch["depths"]).astype(np.float32))
@@ -117,22 +117,21 @@ class ComposedDataset(Dataset, ABC):
         cam_points = torch.from_numpy(np.stack(batch["cam_points"]).astype(np.float32))
         world_points = torch.from_numpy(np.stack(batch["world_points"]).astype(np.float32))
         point_masks = torch.from_numpy(np.stack(batch["point_masks"])) # Mask indicating valid depths / world points / cam points per frame
-        smpl_params = torch.from_numpy(np.stack(batch["smpl_params"]).astype(np.float32))
-        bbx_xys = torch.from_numpy(np.stack(batch["bbx_xys"]).astype(np.float32))
-        vit_features = torch.from_numpy(np.stack(batch["vit_feature"]).astype(np.float32))
-        kp2d = torch.from_numpy(np.stack(batch["kp2d"]).astype(np.float32))
+        smplx_params_world_list = torch.from_numpy(batch["smplx_params_world_list"])
+        view_index = torch.from_numpy(np.stack(batch["view_index"]).astype(np.int64))
+        human_mask_list = torch.from_numpy(batch["human_mask_list"])
         ids = torch.from_numpy(batch["ids"])    # Frame indices sampled from the original sequence
 
 
         # --- Apply Color Augmentation (training mode only) ---
-        if self.training and self.image_aug is not None:
-            if self.cojitter and random.random() > self.cojitter_ratio:
-                # Apply the same color jittering transformation to all frames
-                images = self.image_aug(images)
-            else:
-                # Apply different color jittering to each frame individually
-                for aug_img_idx in range(len(images)):
-                    images[aug_img_idx] = self.image_aug(images[aug_img_idx])
+        # if self.training and self.image_aug is not None:
+        #     if self.cojitter and random.random() > self.cojitter_ratio:
+        #         # Apply the same color jittering transformation to all frames
+        #         images = self.image_aug(images)
+        #     else:
+        #         # Apply different color jittering to each frame individually
+        #         for aug_img_idx in range(len(images)):
+        #             images[aug_img_idx] = self.image_aug(images[aug_img_idx])
 
 
         # --- Prepare Final Sample Dictionary ---
@@ -146,10 +145,9 @@ class ComposedDataset(Dataset, ABC):
             "cam_points": cam_points,
             "world_points": world_points,
             "point_masks": point_masks, 
-            "smpl_params": smpl_params,
-            "bbx_xys": bbx_xys,
-            "vit_feature": vit_features,
-            "kp2d": kp2d,
+            "smplx_params_world_list": smplx_params_world_list,
+            "view_index": view_index, 
+            "human_mask_list": human_mask_list,
         }
 
         # --- Track Processing (if enabled) ---

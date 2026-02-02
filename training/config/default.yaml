@@ -1,14 +1,14 @@
 defaults:
   - default_dataset.yaml
 
-exp_name: exp007
+exp_name: exp005
 img_size: 518
 num_workers: 8
 seed_value: 42
-accum_steps: 2    # We did not use gradient accumulation in our training, while if you suffer from OOM, you can try to use it.
+accum_steps: 1    # We did not use gradient accumulation in our training, while if you suffer from OOM, you can try to use it.
 patch_size: 14
 val_epoch_freq: 10
-max_img_per_gpu: 40
+max_img_per_gpu: 24
 
 limit_train_batches: 80000
 limit_val_batches: 4000
@@ -24,7 +24,7 @@ data:
     max_img_per_gpu: ${max_img_per_gpu}
     shuffle: False
     common_config:
-      img_nums: [10, 10]
+      img_nums: [4, 4]
       img_size: ${img_size}
       patch_size: ${patch_size}
       debug: False
@@ -55,20 +55,20 @@ data:
         #   split: train
         #   Behave_DIR: /mnt/kostas_home/boaoshi/behave
         #   Behave_ANNOTATION_DIR: /mnt/kostas_home/boaoshi/behave/split
-        - _target_: data.datasets.bedlam.BEDLAMDataset
+        # - _target_: data.datasets.bedlam.BEDLAMDataset
+        #   split: train
+        #   BEDLAM_DIR: /mnt/kostas_home/boaoshi/bedlam_decompress
+        #   VIT_FEATURE_PATH: /home/boaoshi/vggt/scripts/vit_feature
+        - _target_: data.datasets.bedlam2.BEDLAM2Dataset
           split: train
-          BEDLAM_DIR: /mnt/kostas_home/boaoshi/bedlam_decompress
-          VIT_FEATURE_PATH: /home/boaoshi/vggt/scripts/vit_feature
-        - _target_: data.datasets.bedlam.BEDLAM2Dataset
-          split: train
-          BEDLAM_DIR: /mnt/kostas-graid/datasets/boaoshi/train_dataset
+          BEDLAM2_DIR: /vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2
   val:
     _target_: data.dynamic_dataloader.DynamicTorchDataset
     num_workers: ${num_workers}
     max_img_per_gpu: ${max_img_per_gpu}
     shuffle: False
     common_config:
-      img_nums: [10, 10]
+      img_nums: [4, 4]
       img_size: ${img_size}
       patch_size: ${patch_size}
       debug: False
@@ -97,13 +97,13 @@ data:
         # - _target_: data.datasets.behave.BehaveDataset
         #   split: test
         #   Behave_DIR: /mnt/kostas_home/boaoshi/behave
-        - _target_: data.datasets.bedlam.BEDLAMDataset
+        # - _target_: data.datasets.bedlam.BEDLAMDataset
+        #   split: test
+        #   BEDLAM_DIR: /mnt/kostas_home/boaoshi/bedlam_decompress
+        #   VIT_FEATURE_PATH: /home/boaoshi/vggt/scripts/vit_feature
+        - _target_: data.datasets.bedlam2.BEDLAM2Dataset
           split: test
-          BEDLAM_DIR: /mnt/kostas_home/boaoshi/bedlam_decompress
-          VIT_FEATURE_PATH: /home/boaoshi/vggt/scripts/vit_feature
-        - _target_: data.datasets.bedlam.BEDLAM2Dataset
-          split: test
-          BEDLAM_DIR: /mnt/kostas-graid/datasets/boaoshi/train_dataset
+          BEDLAM2_DIR: /vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2
 
 logging:
   log_dir: logs
@@ -123,13 +123,19 @@ logging:
         - loss_T
         - loss_R
         - loss_FL
-        - loss_conf_depth
-        - loss_reg_depth
-        - loss_grad_depth
-        - loss_smpl
-        - loss_poses
-        - loss_trans
-        - loss_betas
+        # - loss_conf_depth
+        # - loss_reg_depth
+        # - loss_grad_depth
+
+        - loss_conf_point_invariant
+        - loss_reg_point_invariant
+        - loss_grad_point_invariant
+        - loss_conf_point_variant
+        - loss_reg_point_variant
+        - loss_grad_point_variant
+        - loss_conf_densepose
+        - loss_reg_densepose
+        - loss_grad_densepose
     val:
       keys_to_log:
         - loss_objective
@@ -137,20 +143,28 @@ logging:
         - loss_T
         - loss_R
         - loss_FL
-        - loss_conf_depth
-        - loss_reg_depth
-        - loss_grad_depth
-        - loss_smpl
-        - loss_poses
-        - loss_trans
-        - loss_betas
+        # - loss_conf_depth
+        # - loss_reg_depth
+        # - loss_grad_depth
+
+        - loss_conf_point_invariant
+        - loss_reg_point_invariant
+        - loss_grad_point_invariant
+        - loss_conf_point_variant
+        - loss_reg_point_variant
+        - loss_grad_point_variant
+        - loss_conf_densepose
+        - loss_reg_densepose
+        - loss_grad_densepose
 
 
 
 checkpoint:
   save_dir: logs/${exp_name}/ckpts
   save_freq: 5
-  resume_checkpoint_path: /home/boaoshi/.cache/torch/hub/checkpoints/model.pt
+  # resume_checkpoint_path: null
+  # dinov2_vitg14_pretrain.pth  dinov2_vitl14_pretrain.pth  vdpm_model.pt
+  resume_checkpoint_path: /vast/home/b/boaoshi/.cache/torch/hub/checkpoints/vdpm_model.pt
   # resume_checkpoint_path: /home/boaoshi/vggt/training/logs/exp006/ckpts/checkpoint_100.pt
   # resume_checkpoint_path: /home/boaoshi/vggt/training/logs/exp002/ckpts/checkpoint_100.pt
   strict: False
@@ -161,23 +175,20 @@ loss:
   camera: 
     weight: 5.0
     loss_type: "l1" # The paper uses smooth l1 loss, but we found l1 loss is more stable than smooth l1 and l2 loss.  
-  depth:
-    weight: 1.0
-    gradient_loss_fn: "grad" 
-    valid_range: 0.98
-  # point: null
   # If you want to enable point, use the following config
   point: 
     weight: 1.0
     gradient_loss_fn: "normal" 
     valid_range: 0.98
-  smpl:
-    weight: 5.0
-    weight_poses: 1.0
-    weight_trans: 0.1
-    weight_betas: 0.1
-    loss_type: "l1"
-  track: null   
+  dynamic:
+    weight: 1.0
+    gradient_loss_fn: "normal" 
+    valid_range: 0.98
+  densepose:
+    weight: 10.0
+    gradient_loss_fn: "normal" 
+    valid_range: 0.98
+  track: null
 
 
 
@@ -195,11 +206,6 @@ optim:
       # - "*camera_head*"
       # - "*point_head*"
       # - "*depth_head*"
-      # - "smpl_head.trunk*"
-      # - "smpl_head.poseLN_modulation*"
-      # - "smpl_head.trunk_norm*"
-      # - "smpl_head.embed_pose*"
-      # - "smpl_head.pose_branch*"
 
   amp:
     enabled: True
@@ -219,10 +225,10 @@ optim:
       - module_name: ["point"]
         max_norm: 1.0   # feel free to reduce this if you see instabilities
         norm_type: 2
-      - module_name: ["smpl"]
+      - module_name: ["decoder"]
         max_norm: 1.0   # feel free to reduce this if you see instabilities
         norm_type: 2
-      - module_name: ["human"]
+      - module_name: ["densepose"]
         max_norm: 1.0   # feel free to reduce this if you see instabilities
         norm_type: 2
   options:
@@ -249,12 +255,12 @@ optim:
 max_epochs: 5000
 
 model:
-  _target_: vggt.models.vggt.VGGT
-  enable_camera: False
-  enable_smpl: True
-  enable_depth: False
-  enable_point: False
-  enable_track: False
+  _target_: vggt.dpm.model.VDPM
+  cfg:
+    name: dpm-video
+    pretrained: ~/.cache/torch/hub/checkpoints/vdpm_model.pt
+    decoder_depth: 4
+    enable_densepose: True
 
 
 distributed:

@@ -29,7 +29,8 @@ def normalize_camera_extrinsics_and_points_batch(
     cam_points: Optional[torch.Tensor] = None,
     world_points: Optional[torch.Tensor] = None,
     depths: Optional[torch.Tensor] = None,
-    scale_by_points: bool = True,
+    track_p3d: Optional[torch.Tensor] = None,
+    scale_by_points: bool = True, 
     point_masks: Optional[torch.Tensor] = None,
 ) -> Tuple[torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor], Optional[torch.Tensor]]:
     """
@@ -58,6 +59,7 @@ def normalize_camera_extrinsics_and_points_batch(
     check_valid_tensor(cam_points, "cam_points")
     check_valid_tensor(world_points, "world_points")
     check_valid_tensor(depths, "depths")
+    check_valid_tensor(track_p3d, "track_p3d")
 
 
     B, S, _, _ = extrinsics.shape
@@ -109,17 +111,20 @@ def normalize_camera_extrinsics_and_points_batch(
             new_depths = new_depths / avg_scale.view(-1, 1, 1, 1)
         if cam_points is not None:
             new_cam_points = new_cam_points / avg_scale.view(-1, 1, 1, 1, 1)
+        if track_p3d is not None:
+            new_track_p3d = track_p3d / avg_scale.view(-1, 1, 1, 1, 1, 1)
     else:
-        return new_extrinsics[:, :, :3], cam_points, new_world_points, depths
+        return new_extrinsics[:, :, :3], cam_points, new_world_points, depths, track_p3d
 
     new_extrinsics = new_extrinsics[:, :, :3] # 4x4 -> 3x4
     new_extrinsics = check_and_fix_inf_nan(new_extrinsics, "new_extrinsics", hard_max=None)
     new_cam_points = check_and_fix_inf_nan(new_cam_points, "new_cam_points", hard_max=None)
     new_world_points = check_and_fix_inf_nan(new_world_points, "new_world_points", hard_max=None)
     new_depths = check_and_fix_inf_nan(new_depths, "new_depths", hard_max=None)
+    new_track_p3d = check_and_fix_inf_nan(new_track_p3d, "new_track_p3d", hard_max=None)
 
 
-    return new_extrinsics, new_cam_points, new_world_points, new_depths
+    return new_extrinsics, new_cam_points, new_world_points, new_depths, new_track_p3d
 
 
 

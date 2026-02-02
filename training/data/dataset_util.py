@@ -24,7 +24,7 @@ from vggt.utils.geometry import closed_form_inverse_se3
 
 #####################################################################################################################
 def crop_image_depth_and_intrinsic_by_pp(
-    image, depth_map, intrinsic, target_shape, bbx_xys=None, kp2d=None, track=None, filepath=None, strict=False
+    image, depth_map, mask_list, intrinsic, target_shape, bbx_xys=None, kp2d=None, track=None, filepath=None, strict=False
 ):
     """
     TODO: some names of width and height seem not consistent. Need to check.
@@ -117,6 +117,9 @@ def crop_image_depth_and_intrinsic_by_pp(
     image = image[start_x:end_x, start_y:end_y, :]
     if depth_map is not None:
         depth_map = depth_map[start_x:end_x, start_y:end_y]
+    if mask_list is not None:
+        for i in range(len(mask_list)):
+            mask_list[i] = mask_list[i][start_x:end_x, start_y:end_y]
 
     # Shift the principal point in the intrinsic
     intrinsic[1, 2] = intrinsic[1, 2] - start_x
@@ -164,12 +167,13 @@ def crop_image_depth_and_intrinsic_by_pp(
                     constant_values=0,
                 )
 
-    return image, depth_map, intrinsic, bbx_xys, kp2d, track
+    return image, depth_map, mask_list, intrinsic, bbx_xys, kp2d, track
 
 
 def resize_image_depth_and_intrinsic(
     image,
     depth_map,
+    mask_list,
     intrinsic,
     target_shape,
     original_size,
@@ -248,6 +252,15 @@ def resize_image_depth_and_intrinsic(
             fy=max_resize_scale,
             interpolation=cv2.INTER_NEAREST,
         )
+    if mask_list is not None:
+        for i in range(len(mask_list)):
+            mask_list[i] = cv2.resize(
+                mask_list[i],
+                output_resolution,
+                fx=max_resize_scale,
+                fy=max_resize_scale,
+                interpolation=cv2.INTER_NEAREST,
+            )
 
     actual_size = np.array(image.shape[:2])
     actual_resize_scale = np.max(actual_size / original_size)
@@ -269,7 +282,7 @@ def resize_image_depth_and_intrinsic(
         intrinsic[1, 2] = intrinsic[1, 2] - 0.5
 
     assert image.shape[:2] == depth_map.shape[:2]
-    return image, depth_map, intrinsic, bbx_xys, kp2d, track
+    return image, depth_map, mask_list, intrinsic, bbx_xys, kp2d, track
 
 
 def threshold_depth_map(
@@ -464,7 +477,7 @@ def rotate_90_degrees(
     image_height, image_width = image.shape[:2]
 
     # Rotate the image and depth map
-    rotated_image, rotated_depth_map = rotate_image_and_depth_rot90(image, depth_map, clockwise)
+    rotated_image, rotated_depth_map, mask_list = rotate_image_and_depth_rot90(image, depth_map, mask_list, clockwise)
     # Adjust the intrinsic matrix
     new_intri_opencv = adjust_intrinsic_matrix_rot90(intri_opencv, image_width, image_height, clockwise)
 
@@ -496,7 +509,7 @@ def rotate_90_degrees(
     )
 
 
-def rotate_image_and_depth_rot90(image, depth_map, clockwise):
+def rotate_image_and_depth_rot90(image, depth_map, mask_list, clockwise):
     """
     Rotates the given image and depth map by 90 degrees (clockwise or counterclockwise),
     using a transpose+flip pattern.
@@ -520,13 +533,21 @@ def rotate_image_and_depth_rot90(image, depth_map, clockwise):
         if depth_map is not None:
             rotated_depth_map = np.transpose(depth_map, (1, 0))
             rotated_depth_map = np.flip(rotated_depth_map, axis=1)
+        if mask_list is not None:
+            for i in range(len(mask_list)):
+                mask_list[i] = np.transpose(mask_list[i], (1, 0))
+                mask_list[i] = np.flip(mask_list[i], axis=1)
     else:
         rotated_image = np.transpose(image, (1, 0, 2))  # Transpose height and width
         rotated_image = np.flip(rotated_image, axis=0)  # Flip vertically
         if depth_map is not None:
             rotated_depth_map = np.transpose(depth_map, (1, 0))
             rotated_depth_map = np.flip(rotated_depth_map, axis=0)
-    return np.copy(rotated_image), np.copy(rotated_depth_map)
+        if mask_list is not None:
+            for i in range(len(mask_list)):
+                mask_list[i] = np.transpose(mask_list[i], (1, 0))
+                mask_list[i] = np.flip(mask_list[i], axis=0)
+    return np.copy(rotated_image), np.copy(rotated_depth_map), mask_list
 
 
 def adjust_extrinsic_matrix_rot90(extri_opencv, clockwise):
