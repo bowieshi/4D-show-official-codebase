@@ -20,20 +20,17 @@ class MultitaskLoss(torch.nn.Module):
     
     Supports:
     - Camera loss
-    - Distillation loss (not implemented yet)
-    - SMPL loss
     - Depth loss 
     - Point loss
     - Tracking loss (not cleaned yet, dirty code is at the bottom of this file)
     """
-    def __init__(self, camera=None, distill=None, smpl=None, depth=None, point=None, track=None, **kwargs):
+    def __init__(self, camera=None, point=None, dynamic=None, densepose=None, track=None, **kwargs):
         super().__init__()
         # Loss configuration dictionaries for each task
         self.camera = camera
-        self.distill = distill
-        self.smpl = smpl
-        self.depth = depth
         self.point = point
+        self.dynamic = dynamic
+        self.densepose = densepose
         self.track = track
 
     def forward(self, predictions, batch) -> torch.Tensor:
@@ -49,226 +46,130 @@ class MultitaskLoss(torch.nn.Module):
         """
         total_loss = 0
         loss_dict = {}
+
         
+        pose_enc_list = predictions["pose_enc_list"]  # pose encoding of the last iteration
+        pointmaps_variant = predictions["pointmaps_variant"]
+        pointmaps_variant_conf = predictions["pointmaps_variant_conf"]
+        pointmaps_invariant = predictions["pointmaps_invariant"]
+        pointmaps_invariant_conf = predictions["pointmaps_invariant_conf"]
+        # pose_enc_list:  4 torch.Size([B, S, 9])
+        # pointmaps_variant:  torch.Size([B, S, 518, 518, 3])
+        # pointmaps_variant_conf:  torch.Size([B, S, 518, 518])
+        # pointmaps_invariant:  S torch.Size([B, S, 518, 518, 3])
+        # pointmaps_invariant_conf:  S torch.Size([B, S, 518, 518])
+
+        # print("pose_enc_list: ", len(pose_enc_list), pose_enc_list[0].shape)
+        # print("pointmaps_variant: ", pointmaps_variant.shape)
+        # print("pointmaps_variant_conf: ", pointmaps_variant_conf.shape)
+        # print("pointmaps_invariant: ", len(pointmaps_invariant), pointmaps_invariant[0].shape)
+        # print("pointmaps_invariant_conf: ", len(pointmaps_invariant_conf), pointmaps_invariant_conf[0].shape)
+
         # Camera pose loss - if pose encodings are predicted
-        if "pose_enc_list" in predictions:
-            camera_loss_dict = compute_camera_loss(predictions, batch, **self.camera)   
-            camera_loss = camera_loss_dict["loss_camera"] * self.camera["weight"]   
-            total_loss = total_loss + camera_loss
-            loss_dict.update(camera_loss_dict)
+        camera_loss_dict = compute_camera_loss(predictions, batch, **self.camera)
+        camera_loss = camera_loss_dict["loss_camera"] * self.camera["weight"]   
+        total_loss = total_loss + camera_loss
+        loss_dict.update(camera_loss_dict)
         
-        if "student_smpl_enc_list" in predictions:
-            distill_loss_dict = compute_distill_loss(predictions, batch, **self.distill)
-            distill_loss = distill_loss_dict["loss_distill"] * self.distill["weight"]
-            total_loss = total_loss + distill_loss
-            loss_dict.update(distill_loss_dict)
-        
-        if "smpl_params_list" in predictions:
-            smpl_loss_dict = compute_smpl_loss(predictions, batch, **self.smpl)   
-            smpl_loss = smpl_loss_dict["loss_smpl"] * self.smpl["weight"]   
-            total_loss = total_loss + smpl_loss
-            loss_dict.update(smpl_loss_dict)
-        
-        # Depth estimation loss - if depth maps are predicted
-        if "depth" in predictions:
-            depth_loss_dict = compute_depth_loss(predictions, batch, **self.depth)
-            depth_loss = depth_loss_dict["loss_conf_depth"] + depth_loss_dict["loss_reg_depth"] + depth_loss_dict["loss_grad_depth"]
-            depth_loss = depth_loss * self.depth["weight"]
-            total_loss = total_loss + depth_loss
-            loss_dict.update(depth_loss_dict)
-
         # 3D point reconstruction loss - if world points are predicted
-        if "world_points" in predictions:
-            point_loss_dict = compute_point_loss(predictions, batch, **self.point)
-            point_loss = point_loss_dict["loss_conf_point"] + point_loss_dict["loss_reg_point"] + point_loss_dict["loss_grad_point"]
-            point_loss = point_loss * self.point["weight"]
-            total_loss = total_loss + point_loss
-            loss_dict.update(point_loss_dict)
+        point_loss_dict = compute_point_loss(predictions, batch, **self.point)
+        point_loss = point_loss_dict["loss_conf_point_variant"] + point_loss_dict["loss_reg_point_variant"] + point_loss_dict["loss_grad_point_variant"]
+        point_loss = point_loss * self.point["weight"]
+        total_loss = total_loss + point_loss
+        loss_dict.update(point_loss_dict)
 
-        # Tracking loss - not cleaned yet, dirty code is at the bottom of this file
-        if "track" in predictions:
-            raise NotImplementedError("Track loss is not cleaned up yet")
-        
+        # Dynamic 3D point reconstruction loss - if dynamic world points are predicted
+        dynamic_point_loss_dict = compute_point_dynamic_loss(predictions, batch, **self.dynamic)
+        dynamic_point_loss = (dynamic_point_loss_dict["loss_conf_point_invariant"] +
+                                dynamic_point_loss_dict["loss_reg_point_invariant"] +
+                                dynamic_point_loss_dict["loss_grad_point_invariant"])
+        dynamic_point_loss = dynamic_point_loss * self.dynamic["weight"]
+        total_loss = total_loss + dynamic_point_loss
+        loss_dict.update(dynamic_point_loss_dict)
+
+        if predictions["densepose_list"] is not None and self.densepose is not None:
+            densepose_loss_dict = compute_densepose_loss(predictions, batch, **self.densepose)
+            densepose_loss = densepose_loss_dict["loss_densepose"] * self.densepose["weight"]
+            total_loss = total_loss + densepose_loss
+            loss_dict.update(densepose_list)
+
         loss_dict["objective"] = total_loss
-        return loss_dict
 
-def distill_loss_single(student_smpl_enc, teacher_smpl_enc, loss_type="l1"):
-    if loss_type == "l1":
-        loss_distill = (student_smpl_enc - teacher_smpl_enc).abs()
-    elif loss_type == "l2":
-        loss_distill = (student_smpl_enc - teacher_smpl_enc).norm(dim=-1, keepdim=True)
-    loss_distill = check_and_fix_inf_nan(loss_distill, "loss_distill")
-
-    loss_distill = loss_distill.mean()
-
-    return loss_distill
-
-def compute_distill_loss(
-    pred_dict,              # predictions dict, contains smpl params
-    batch_data,             # ground truth and mask batch dict
-    loss_type="l1",         # "l1" or "l2" loss
-    gamma=0.6,              # temporal decay weight for multi-stage training
-    weight_distill=1.0,     # weight for distillation loss
-    **kwargs
-):
-    # List of predicted pose encodings per stage
-    student_smpl_encodings = pred_dict['student_smpl_enc_list']
-    # Binary mask for valid points per frame (B, N, H, W)
-    point_masks = batch_data['point_masks']
-    # Only consider frames with enough valid points (>100)
-    valid_frame_mask = point_masks[:, 0].sum(dim=[-1, -2]) > 100
-    # Number of prediction stages
-    n_stages = len(student_smpl_encodings)
-
-    # Get ground truth camera extrinsics and intrinsics
-    teacher_smpl_encodings = pred_dict['teacher_smpl_enc_list']
-    
-    total_loss_distill = 0
-    
-    # Compute loss for each prediction stage with temporal weighting
-    for stage_idx in range(n_stages):
-        # Later stages get higher weight (gamma^0 = 1.0 for final stage)
-        stage_weight = gamma ** (n_stages - stage_idx - 1)
-        student_smpl_encodings_stage = student_smpl_encodings[stage_idx]
-        
-        if valid_frame_mask.sum() == 0:
-            # If no valid frames, set losses to zero to avoid gradient issues
-            loss_distill_stage = (student_smpl_encodings_stage * 0).mean()
-        else:
-            # Only consider valid frames for loss computation
-            loss_distill_stage = distill_loss_single(
-                student_smpl_encodings_stage[valid_frame_mask].clone(),
-                teacher_smpl_encodings[valid_frame_mask].clone(),
-                loss_type=loss_type
-            )
+        if total_loss > 50:
+            # save predictions and batch
+            torch.save(predictions, "predictions.pth")
+            torch.save(batch, "batch.pth")
+            
+            # import cv2
+            # import numpy as np
+            # for b in range(batch["images"].shape[0]):
+            #     print("images: ", batch["images"].shape)
+            #     B, S, C, res, _ = batch["images"].shape
+            #     for i in range(S):
+            #         cv2.imwrite(f"output/loss_image_b{b:02d}_s{i:02d}.png", batch["images"][b, i].permute(1, 2, 0).detach().cpu().numpy()[..., ::-1] * 255)
+            #     # exit()
+            #     print("depths: ", batch["depths"].shape)
+            #     B, S, res, _ = batch["depths"].shape
+            #     for i in range(S):
+            #         depth = batch["depths"][b, i].detach().cpu().numpy()
+            #         depth_normalized = cv2.normalize(depth, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+            #         ok = cv2.imwrite(f"output/loss_depth_b{b:02d}_s{i:02d}.png", depth_normalized)
+            #         print("Saved depth image:", ok)
 
             
-        # Accumulate weighted losses across stages
-        total_loss_distill += loss_distill_stage * stage_weight
+            exit()
+        return loss_dict
 
-    # Average over all stages
-    avg_loss_distill = total_loss_distill / n_stages
 
-    # Compute total weighted camera loss
-    total_distill_loss = avg_loss_distill * weight_distill
-
-    # Return loss dictionary with individual components
-    return {
-        "loss_distill": total_distill_loss,
-    }
-
-def smpl_loss_single(pred_smpl_enc, gt_smpl_enc, loss_type="l1"):
+def compute_densepose_loss(predictions, batch, gamma=1.0, alpha=0.2, gradient_loss_fn = None, valid_range=-1, **kwargs):
     """
-    Computes translation, rotation, and focal loss for a batch of pose encodings.
+    Compute depth loss.
     
     Args:
-        pred_pose_enc: (N, D) predicted pose encoding
-        gt_pose_enc: (N, D) ground truth pose encoding
-        loss_type: "l1" (abs error) or "l2" (euclidean error)
-    Returns:
-        loss_T: translation loss (mean)
-        loss_R: rotation loss (mean)
-        loss_FL: focal length/intrinsics loss (mean)
-    
-    NOTE: The paper uses smooth l1 loss, but we found l1 loss is more stable than smooth l1 and l2 loss.
-        So here we use l1 loss.
+        predictions: Dict containing 'densepose_list' and 'densepose_conf_list'
+        batch: Dict containing ground truth 'depths' and 'point_masks'
+        gamma: Weight for confidence loss
+        alpha: Weight for confidence regularization
+        gradient_loss_fn: Type of gradient loss to apply
+        valid_range: Quantile range for outlier filtering
     """
-    if loss_type == "l1":
-        # pose, trans, betas = 156, 10, 3
-        # Translation: first 3 dims; Rotation: next 4 (quaternion); Focal/Intrinsics: last dims
-        loss_poses = (pred_smpl_enc[..., :144] - gt_smpl_enc[..., :144]).abs()
-        loss_trans = (pred_smpl_enc[..., 144:144+3] - gt_smpl_enc[..., 144:144+3]).abs()
-        loss_betas = (pred_smpl_enc[..., 144+3:144+3+10] - gt_smpl_enc[..., 144+3:144+3+10]).abs()
-    elif loss_type == "l2":
-        # L2 norm for each component
-        loss_poses = (pred_smpl_enc[..., :144] - gt_smpl_enc[..., :144]).norm(dim=-1, keepdim=True)
-        loss_trans = (pred_smpl_enc[..., 144:144+3] - gt_smpl_enc[..., 144:144+3]).norm(dim=-1)
-        loss_betas = (pred_smpl_enc[..., 144+3:144+3+10] - gt_smpl_enc[..., 144+3:144+3+10]).norm(dim=-1)
-    else:
-        raise ValueError(f"Unknown loss type: {loss_type}")
+    pred_densepose_list = predictions['densepose_list']
+    pred_densepose_conf_list = predictions['densepose_conf_list']
 
-    # Check/fix numerical issues (nan/inf) for each loss component
-    loss_poses = check_and_fix_inf_nan(loss_poses, "loss_poses")
-    loss_trans = check_and_fix_inf_nan(loss_trans, "loss_trans")
-    loss_betas = check_and_fix_inf_nan(loss_betas, "loss_betas")
+    gt_densepose = batch['densepose']
+    gt_densepose = check_and_fix_inf_nan(gt_densepose, "gt_densepose")
+    gt_densepose = gt_densepose[..., None]              # (B, H, W, 1)
+    gt_densepose_mask = batch['dynamic_mask'].clone()   # 3D points derived from depth map, so we use the same mask
 
-    # Clamp outlier translation loss to prevent instability, then average
-    loss_poses = loss_poses.clamp(max=100).mean()
-    loss_trans = loss_trans.mean()
-    loss_betas = loss_betas.mean()
+    if gt_densepose_mask.sum() < 100:
+        # If there are less than 100 valid points, skip this batch
+        dummy_loss = (0.0 * pred_densepose_list).mean()
+        loss_dict = {f"loss_conf_densepose": dummy_loss,
+                    f"loss_reg_densepose": dummy_loss,
+                    f"loss_grad_densepose": dummy_loss,}
+        return loss_dict
 
-    return loss_poses, loss_trans, loss_betas
+    # NOTE: we put conf inside regression_loss so that we can also apply conf loss to the gradient loss in a multi-scale manner
+    # this is hacky, but very easier to implement
+    loss_conf_list, loss_grad_list, loss_reg_list = [], [], []
+    for i in range(len(pred_densepose_list)):
+        loss_conf, loss_grad, loss_reg = regression_loss(pred_densepose_list[i], gt_densepose, gt_densepose_mask, conf=pred_densepose_conf_list[i],
+                                             gradient_loss_fn=gradient_loss_fn, gamma=gamma, alpha=alpha, valid_range=valid_range)
+        loss_conf_list.append(loss_conf)
+        loss_grad_list.append(loss_grad)
+        loss_reg_list.append(loss_reg)
 
-def compute_smpl_loss(
-    pred_dict,              # predictions dict, contains smpl params
-    batch_data,             # ground truth and mask batch dict
-    loss_type="l1",         # "l1" or "l2" loss
-    gamma=0.6,              # temporal decay weight for multi-stage training
-    # smpl_encoding_type="smpl",
-    weight_poses=1.0,       # weight for poses loss
-    weight_trans=1.0,       # weight for translation loss
-    weight_betas=0.1,       # weight for shape (betas) loss
-    **kwargs
-):
-    # List of predicted pose encodings per stage
-    pred_smpl_encodings = pred_dict['smpl_params_list']
-    # Binary mask for valid points per frame (B, N, H, W)
-    point_masks = batch_data['point_masks']
-    # Only consider frames with enough valid points (>100)
-    valid_frame_mask = point_masks[:, 0].sum(dim=[-1, -2]) > 100
-    # Number of prediction stages
-    n_stages = len(pred_smpl_encodings)
-
-    # Get ground truth camera extrinsics and intrinsics
-    gt_smpl = batch_data['smpl_params']
-    
-    total_loss_poses = total_loss_trans = total_loss_betas = 0
-    
-    # Compute loss for each prediction stage with temporal weighting
-    for stage_idx in range(n_stages):
-        # Later stages get higher weight (gamma^0 = 1.0 for final stage)
-        stage_weight = gamma ** (n_stages - stage_idx - 1)
-        pred_smpl_stage = pred_smpl_encodings[stage_idx]
-        
-        if valid_frame_mask.sum() == 0:
-            # If no valid frames, set losses to zero to avoid gradient issues
-            loss_poses_stage = (pred_smpl_stage * 0).mean()
-            loss_trans_stage = (pred_smpl_stage * 0).mean()
-            loss_betas_stage = (pred_smpl_stage * 0).mean()
-        else:
-            # Only consider valid frames for loss computation
-            loss_poses_stage, loss_trans_stage, loss_betas_stage = smpl_loss_single(
-                pred_smpl_stage[valid_frame_mask].clone(),
-                gt_smpl[valid_frame_mask].clone(),
-                loss_type=loss_type
-            )
-        # Accumulate weighted losses across stages
-        total_loss_poses += loss_poses_stage * stage_weight
-        total_loss_trans += loss_trans_stage * stage_weight
-        total_loss_betas += loss_betas_stage * stage_weight
-
-    # Average over all stages
-    avg_loss_poses = total_loss_poses / n_stages
-    avg_loss_trans = total_loss_trans / n_stages
-    avg_loss_betas = total_loss_betas / n_stages
-
-    # Compute total weighted camera loss
-    total_smpl_loss = (
-        avg_loss_poses * weight_poses +
-        avg_loss_trans * weight_trans +
-        avg_loss_betas * weight_betas
-    )
-
-    # Return loss dictionary with individual components
-    return {
-        "loss_smpl": total_smpl_loss,
-        "loss_poses": avg_loss_poses,
-        "loss_trans": avg_loss_trans,
-        "loss_betas": avg_loss_betas
+    loss_dict = {
+        f"loss_conf_densepose": loss_conf.mean(), 
+        f"loss_reg_densepose": loss_reg.mean(), 
+        f"loss_grad_densepose": loss_grad.mean(), 
     }
 
+    return loss_dict
+
+
 def compute_camera_loss(
-    pred_dict,              # predictions dict, contains pose encodings
+    predictions,              # predictions dict, contains pose encodings
     batch_data,             # ground truth and mask batch dict
     loss_type="l1",         # "l1" or "l2" loss
     gamma=0.6,              # temporal decay weight for multi-stage training
@@ -279,7 +180,7 @@ def compute_camera_loss(
     **kwargs
 ):
     # List of predicted pose encodings per stage
-    pred_pose_encodings = pred_dict['pose_enc_list']
+    pred_pose_encodings = predictions["pose_enc_list"]
     # Binary mask for valid points per frame (B, N, H, W)
     point_masks = batch_data['point_masks']
     # Only consider frames with enough valid points (>100)
@@ -397,8 +298,9 @@ def compute_point_loss(predictions, batch, gamma=1.0, alpha=0.2, gradient_loss_f
         gradient_loss_fn: Type of gradient loss to apply
         valid_range: Quantile range for outlier filtering
     """
-    pred_points = predictions['world_points']
-    pred_points_conf = predictions['world_points_conf']
+
+    pred_points = predictions["pointmaps_variant"]
+    pred_points_conf = predictions["pointmaps_variant_conf"]
     gt_points = batch['world_points']
     gt_points_mask = batch['point_masks']
     
@@ -407,9 +309,9 @@ def compute_point_loss(predictions, batch, gamma=1.0, alpha=0.2, gradient_loss_f
     if gt_points_mask.sum() < 100:
         # If there are less than 100 valid points, skip this batch
         dummy_loss = (0.0 * pred_points).mean()
-        loss_dict = {f"loss_conf_point": dummy_loss,
-                    f"loss_reg_point": dummy_loss,
-                    f"loss_grad_point": dummy_loss,}
+        loss_dict = {f"loss_conf_point_variant": dummy_loss,
+                    f"loss_reg_point_variant": dummy_loss,
+                    f"loss_grad_point_variant": dummy_loss,}
         return loss_dict
     
     # Compute confidence-weighted regression loss with optional gradient loss
@@ -417,57 +319,68 @@ def compute_point_loss(predictions, batch, gamma=1.0, alpha=0.2, gradient_loss_f
                                              gradient_loss_fn=gradient_loss_fn, gamma=gamma, alpha=alpha, valid_range=valid_range)
     
     loss_dict = {
-        f"loss_conf_point": loss_conf,
-        f"loss_reg_point": loss_reg,
-        f"loss_grad_point": loss_grad,
+        f"loss_conf_point_variant": loss_conf,
+        f"loss_reg_point_variant": loss_reg,
+        f"loss_grad_point_variant": loss_grad,
     }
     
     return loss_dict
 
 
-def compute_depth_loss(predictions, batch, gamma=1.0, alpha=0.2, gradient_loss_fn = None, valid_range=-1, **kwargs):
+def compute_point_dynamic_loss(predictions, batch, gamma=1.0, alpha=0.2, gradient_loss_fn = None, valid_range=-1, **kwargs):
     """
-    Compute depth loss.
+    Compute point loss.
     
     Args:
-        predictions: Dict containing 'depth' and 'depth_conf'
-        batch: Dict containing ground truth 'depths' and 'point_masks'
+        predictions: Dict containing 'world_points' and 'world_points_conf'
+        batch: Dict containing ground truth 'world_points' and 'point_masks'
         gamma: Weight for confidence loss
         alpha: Weight for confidence regularization
         gradient_loss_fn: Type of gradient loss to apply
         valid_range: Quantile range for outlier filtering
     """
-    pred_depth = predictions['depth']
-    pred_depth_conf = predictions['depth_conf']
 
-    gt_depth = batch['depths']
-    gt_depth = check_and_fix_inf_nan(gt_depth, "gt_depth")
-    gt_depth = gt_depth[..., None]              # (B, H, W, 1)
-    gt_depth_mask = batch['point_masks'].clone()   # 3D points derived from depth map, so we use the same mask
+    pred_points  = predictions["pointmaps_invariant"] # (B, S, S, H, W, 3)
+    pred_points = torch.stack(pred_points, dim=1)  # (B, S, S, H, W, 3)
+    pred_points_conf = predictions["pointmaps_invariant_conf"] # (B, S, S, H, W)
+    pred_points_conf = torch.stack(pred_points_conf, dim=1)  # (B, S, S, H, W)
 
-    if gt_depth_mask.sum() < 100:
+    gt_points = batch['track_p3d'] # (B, S, S, H, W, 3)
+    gt_points_mask = batch['ambiguous_mask'] # (B, S, H, W)
+    # gt_points_mask:  10 torch.Size([4, 518, 518])
+    gt_points_mask = gt_points_mask.unsqueeze(2).expand(-1, -1, pred_points.shape[2], -1, -1)  # (B, S, H, W)
+
+    B, S, _, H, W, _ = pred_points.shape
+    pred_points = pred_points.reshape(B, S*S, H, W, 3)
+    pred_points_conf = pred_points_conf.reshape(B, S*S, H, W)
+    gt_points = gt_points.reshape(B, S*S, H, W, 3)
+    gt_points_mask = gt_points_mask.reshape(B, S*S, H, W)
+    
+    gt_points = check_and_fix_inf_nan(gt_points, "gt_points")
+    
+    if gt_points_mask.sum() < 100:
         # If there are less than 100 valid points, skip this batch
-        dummy_loss = (0.0 * pred_depth).mean()
-        loss_dict = {f"loss_conf_depth": dummy_loss,
-                    f"loss_reg_depth": dummy_loss,
-                    f"loss_grad_depth": dummy_loss,}
+        dummy_loss = (0.0 * pred_points).mean()
+        loss_dict = {f"loss_conf_point_invariant": dummy_loss,
+                    f"loss_reg_point_invariant": dummy_loss,
+                    f"loss_grad_point_invariant": dummy_loss}
         return loss_dict
+    
+    # Compute confidence-weighted regression loss with optional gradient loss
 
-    # NOTE: we put conf inside regression_loss so that we can also apply conf loss to the gradient loss in a multi-scale manner
-    # this is hacky, but very easier to implement
-    loss_conf, loss_grad, loss_reg = regression_loss(pred_depth, gt_depth, gt_depth_mask, conf=pred_depth_conf,
-                                             gradient_loss_fn=gradient_loss_fn, gamma=gamma, alpha=alpha, valid_range=valid_range)
+    loss_conf, loss_grad, loss_reg = regression_loss(pred_points, gt_points, gt_points_mask, conf=pred_points_conf,
+                                            gradient_loss_fn=gradient_loss_fn, gamma=gamma, alpha=alpha, valid_range=valid_range)
 
     loss_dict = {
-        f"loss_conf_depth": loss_conf,
-        f"loss_reg_depth": loss_reg,    
-        f"loss_grad_depth": loss_grad,
+        f"loss_conf_point_invariant": loss_conf,
+        f"loss_reg_point_invariant": loss_reg,
+        f"loss_grad_point_invariant": loss_grad,
     }
-
+    
     return loss_dict
 
-
 def regression_loss(pred, gt, mask, conf=None, gradient_loss_fn=None, gamma=1.0, alpha=0.2, valid_range=-1):
+
     """
     Core regression loss function with confidence weighting and optional gradient loss.
     
@@ -500,7 +413,7 @@ def regression_loss(pred, gt, mask, conf=None, gradient_loss_fn=None, gamma=1.0,
     # This encourages the model to be confident on easy examples and less confident on hard ones
     loss_conf = gamma * loss_reg * conf[mask] - alpha * torch.log(conf[mask])
     loss_conf = check_and_fix_inf_nan(loss_conf, "loss_conf")
-        
+    
     # Initialize gradient loss
     loss_grad = 0
 
