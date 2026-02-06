@@ -442,8 +442,8 @@ class Trainer:
         
         if self.rank == 0:
             wandb.init(
-                project="VGGT-HMR",
-                name="experiment_01", 
+                project="VDPM-HMR",
+                name="exp_04_new_weighted_densepose_loss_point_loss", 
                 resume=False
             )
         
@@ -748,8 +748,8 @@ class Trainer:
             data_time.update(time.time() - end)
             data_times.append(data_time.val)
 
-            batch = self._process_batch_smplx_data(batch)
             with torch.cuda.amp.autocast(enabled=False):
+                batch = self._process_batch_smplx_data(batch)
                 batch = self._process_batch(batch)
             batch = copy_data_to_device(batch, self.device, non_blocking=True)
 
@@ -834,7 +834,6 @@ class Trainer:
         for data_iter, batch in enumerate(train_loader):
             if data_iter > limit_train_batches:
                 break
-            
             # measure data loading time
             data_time.update(time.time() - end)
             data_times.append(data_time.val)
@@ -842,21 +841,21 @@ class Trainer:
             # batch = copy_data_to_device(batch, self.device, non_blocking=True)
             # batch = copy_data_to_device(batch, 'cpu', non_blocking=True)
             
-            batch = self._process_batch_smplx_data(batch)
             with torch.cuda.amp.autocast(enabled=False):
+                batch = self._process_batch_smplx_data(batch)
                 batch = self._process_batch(batch)
             batch = copy_data_to_device(batch, self.device, non_blocking=True)
-
             accum_steps = self.accum_steps
 
             if accum_steps==1:
                 chunked_batches = [batch]
             else:
                 chunked_batches = chunk_batch_for_accum_steps(batch, accum_steps)
-
+            # print("start run steps on batch chunks")
             self._run_steps_on_batch_chunks(
                 chunked_batches, phase, loss_meters
             )
+            # print("finish run steps on batch chunks")
 
             # compute gradient and do SGD step
             assert data_iter <= limit_train_batches  # allow for off by one errors
@@ -1059,7 +1058,7 @@ class Trainer:
             device=self.device,
             res=518,
         )
-        batch["densepose"] = densepose_per_img
+        batch["densepose"] = densepose_per_img / 255.0
         batch["track_p3d"] = track_p3d_per_img
         batch["human_mask"] = human_mask
         batch["ambiguous_mask"] = ambiguous_mask_per_img
@@ -1074,6 +1073,20 @@ class Trainer:
         """
         # Forward pass
         y_hat = model.forward(batch)
+
+        if self.rank == 0 and self.steps[phase] % 10 == 0:
+            densepose_maps_list = y_hat['densepose_maps_list']  # List of [B, 3, H, W]
+            densepose = batch['densepose']
+            B, S, C, H, W = densepose_maps_list[0].shape
+            print("densepose_maps_list[0] shape:", densepose_maps_list[0].shape)
+            # torch.Size([1, 3, 518, 518, 3])
+            os.makedirs("output", exist_ok=True)
+            os.makedirs("output/densepose", exist_ok=True)
+            os.makedirs("output/densepose_gt", exist_ok=True)
+            for i in range(S):
+                cv2.imwrite(f"output/densepose/densepose_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", np.clip(densepose_maps_list[0][0, i].detach().cpu().numpy() * 255.0, 0, 255).astype(np.uint8))
+                cv2.imwrite(f"output/densepose_gt/densepose_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", (densepose[0, i].detach().cpu().numpy() * 255.0).astype(np.uint8))
+                
 
         # Loss computation
         loss_dict = self.loss(y_hat, batch)

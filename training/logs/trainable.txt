@@ -1123,8 +1123,8 @@ densepose_head.scratch.output_conv1.weight                   (128, 256, 3, 3)   
 densepose_head.scratch.output_conv1.bias                     (128,)               128
 densepose_head.scratch.output_conv2.0.weight                 (32, 128, 3, 3)      36864
 densepose_head.scratch.output_conv2.0.bias                   (32,)                32
-densepose_head.scratch.output_conv2.2.weight                 (2, 32, 1, 1)        64
-densepose_head.scratch.output_conv2.2.bias                   (2,)                 2
+densepose_head.scratch.output_conv2.2.weight                 (4, 32, 1, 1)        128
+densepose_head.scratch.output_conv2.2.bias                   (4,)                 4
 camera_head.empty_pose_tokens                                (1, 1, 9)            9
 camera_head.trunk.0.norm1.weight                             (2048,)              2048
 camera_head.trunk.0.norm1.bias                               (2048,)              2048

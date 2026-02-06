@@ -288,7 +288,7 @@ class Decoder(nn.Module):
         tokens_last = aggregated_tokens_list[-1]  # [B S N_tok D]
         # Extract the camera tokens
         cond_token_idx = 1
-        camera_tokens = tokens_last[:, :, [cond_token_idx]]  # [B S D]
+        camera_tokens = tokens_last[:, :, [cond_token_idx]]  # [B S 1 D]
 
         cond_view_idxs = cond_view_idxs.to(camera_tokens.device)
         cond_view_idxs = repeat(

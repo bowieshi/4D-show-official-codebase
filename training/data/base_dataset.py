@@ -117,6 +117,7 @@ class BaseDataset(Dataset):
         self,
         image,
         depth_map,
+        mask_list, 
         extri_opencv,
         intri_opencv,
         original_size,
@@ -181,8 +182,8 @@ class BaseDataset(Dataset):
             aug_size = original_size
 
         # Move principal point to the image center and crop if necessary
-        image, depth_map, intri_opencv, bbx_xys, kp2d, track = crop_image_depth_and_intrinsic_by_pp(
-            image, depth_map, intri_opencv, aug_size, bbx_xys=bbx_xys, kp2d=kp2d, track=track, filepath=filepath,
+        image, depth_map, mask_list,  intri_opencv, bbx_xys, kp2d, track = crop_image_depth_and_intrinsic_by_pp(
+            image, depth_map, mask_list, intri_opencv, aug_size, bbx_xys=bbx_xys, kp2d=kp2d, track=track, filepath=filepath,
         )
 
         original_size = np.array(image.shape[:2])  # update original_size
@@ -199,8 +200,8 @@ class BaseDataset(Dataset):
 
         # Resize images and update intrinsics
         if self.rescale:
-            image, depth_map, intri_opencv, bbx_xys, kp2d, track = resize_image_depth_and_intrinsic(
-                image, depth_map, intri_opencv, target_shape, original_size, bbx_xys=bbx_xys, kp2d=kp2d, track=track,
+            image, depth_map, mask_list, intri_opencv, bbx_xys, kp2d, track = resize_image_depth_and_intrinsic(
+                image, depth_map, mask_list, intri_opencv, target_shape, original_size, bbx_xys=bbx_xys, kp2d=kp2d, track=track,
                 safe_bound=safe_bound,
                 rescale_aug=self.rescale_aug
             )
@@ -208,17 +209,18 @@ class BaseDataset(Dataset):
             print("Not rescaling the images")
 
         # Ensure final crop to target shape
-        image, depth_map, intri_opencv, bbx_xys, kp2d, track = crop_image_depth_and_intrinsic_by_pp(
-            image, depth_map, intri_opencv, target_shape, bbx_xys=bbx_xys, kp2d=kp2d, track=track, filepath=filepath, strict=True,
+        image, depth_map, mask_list, intri_opencv, bbx_xys, kp2d, track = crop_image_depth_and_intrinsic_by_pp(
+            image, depth_map, mask_list, intri_opencv, target_shape, bbx_xys=bbx_xys, kp2d=kp2d, track=track, filepath=filepath, strict=True,
         )
 
         # Apply 90-degree rotation if needed
         if rotate_to_portrait:
             assert self.landscape_check
             clockwise = np.random.rand() > 0.5
-            image, depth_map, extri_opencv, intri_opencv, bbx_xys, kp2d, track = rotate_90_degrees(
+            image, depth_map, mask_list, extri_opencv, intri_opencv, bbx_xys, kp2d, track = rotate_90_degrees(
                 image,
                 depth_map,
+                mask_list, 
                 extri_opencv,
                 intri_opencv,
                 clockwise=clockwise,
@@ -231,10 +233,11 @@ class BaseDataset(Dataset):
         world_coords_points, cam_coords_points, point_mask = (
             depth_to_world_coords_points(depth_map, extri_opencv, intri_opencv)
         )
-
+        
         return (
             image,
             depth_map,
+            mask_list, 
             extri_opencv,
             intri_opencv,
             world_coords_points,

@@ -8,7 +8,7 @@ from smplx.lbs import vertices2joints
 from densepose.vertex_joint_selector import VertexJointSelector
 from densepose.vertex_ids import vertex_ids as VERTEX_IDS
 
-ROOT = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/BEDLAM/data_processing/"
+ROOT = "/mnt/kostas-graid/datasets/boaoshi/BEDLAM/data_processing/"
 SMPL_MODEL_DIR = ROOT + 'bedlam_data/body_models/SMPL_python_v.1.1.0/smpl/models'
 SMPLX2SMPL = ROOT + 'bedlam_data/utils/smplx2smpl.pkl'
 SMPL2J19 = ROOT + 'bedlam_data/utils/SMPL_to_J19.pkl'

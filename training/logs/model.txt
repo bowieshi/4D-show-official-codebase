@@ -353,7 +353,7 @@ VDPM(
       (output_conv2): Sequential(
         (0): Conv2d(128, 32, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1))
         (1): ReLU(inplace=True)
-        (2): Conv2d(32, 2, kernel_size=(1, 1), stride=(1, 1))
+        (2): Conv2d(32, 4, kernel_size=(1, 1), stride=(1, 1))
       )
     )
   )

@@ -38,7 +38,7 @@ class VDPM(nn.Module):
             depth=cfg.decoder_depth
         )
         self.point_head = DPTHead(dim_in=2 * embed_dim, output_dim=4, activation="inv_log", conf_activation="expp1")
-        self.densepose_head = DPTHead(dim_in=2 * embed_dim, output_dim=2, activation="exp", conf_activation="expp1") if cfg.enable_densepose else None
+        self.densepose_head = DPTHead(dim_in=2 * embed_dim, output_dim=4, activation="inv_log", conf_activation="expp1") if cfg.enable_densepose else None
 
         self.camera_head = CameraHead(dim_in=2 * embed_dim)
         self.set_freeze()
@@ -110,8 +110,6 @@ class VDPM(nn.Module):
         # pointmaps_variant:  torch.Size([10, 4, 518, 518, 3])
         # pointmaps_variant_conf:  torch.Size([10, 4, 518, 518])
 
-        densepose_list = []
-        densepose_conf_list = []
         ones = torch.ones(B, S, dtype=torch.int64)
         for time_ in range(S):
             cond_view_idxs = ones * time_
@@ -126,13 +124,12 @@ class VDPM(nn.Module):
                 padded_decoded_tokens, images, patch_start_idx
             )
 
-
             if self.densepose_head is not None:
-                densepose, densepose_conf = self.densepose_head(
+                dp_map, dp_map_conf = self.densepose_head(
                     padded_decoded_tokens, images, patch_start_idx
                 )
-                densepose_list.append(densepose)
-                densepose_conf_list.append(densepose_conf)
+                predictions.setdefault("densepose_maps_list", []).append(dp_map)
+                predictions.setdefault("densepose_maps_conf_list", []).append(dp_map_conf)
             
             pointmaps_invariant.append(pts3d)
             pointmaps_invariant_conf.append(pts3d_conf)
@@ -144,10 +141,6 @@ class VDPM(nn.Module):
         predictions["pointmaps_variant_conf"] = pointmaps_variant_conf
         predictions["pointmaps_invariant"] = pointmaps_invariant
         predictions["pointmaps_invariant_conf"] = pointmaps_invariant_conf
-        if self.densepose_head is not None:
-            predictions["densepose_list"] = densepose_list
-            predictions["densepose_conf_list"] = densepose_conf_list
-
         return predictions
 
     def load_state_dict(self, ckpt, is_VGGT_static=False, **kw):

@@ -1,14 +1,14 @@
 defaults:
   - default_dataset.yaml
 
-exp_name: exp001
+exp_name: exp_04_new_weighted_densepose_loss_point_loss
 img_size: 518
 num_workers: 8
 seed_value: 42
 accum_steps: 1    # We did not use gradient accumulation in our training, while if you suffer from OOM, you can try to use it.
 patch_size: 14
-val_epoch_freq: 10
-max_img_per_gpu: 4
+val_epoch_freq: 5
+max_img_per_gpu: 3
 
 limit_train_batches: 80000
 limit_val_batches: 4000
@@ -24,7 +24,7 @@ data:
     max_img_per_gpu: ${max_img_per_gpu}
     shuffle: False
     common_config:
-      img_nums: [4, 4]
+      img_nums: [3, 3]
       img_size: ${img_size}
       patch_size: ${patch_size}
       debug: False
@@ -68,7 +68,7 @@ data:
     max_img_per_gpu: ${max_img_per_gpu}
     shuffle: False
     common_config:
-      img_nums: [4, 4]
+      img_nums: [3, 3]
       img_size: ${img_size}
       patch_size: ${patch_size}
       debug: False
@@ -130,9 +130,14 @@ logging:
         - loss_conf_point_invariant
         - loss_reg_point_invariant
         - loss_grad_point_invariant
+
         - loss_conf_point_variant
         - loss_reg_point_variant
         - loss_grad_point_variant
+
+        - loss_conf_densepose
+        - loss_reg_densepose
+        - loss_grad_densepose
     val:
       keys_to_log:
         - loss_objective
@@ -147,9 +152,14 @@ logging:
         - loss_conf_point_invariant
         - loss_reg_point_invariant
         - loss_grad_point_invariant
+        
         - loss_conf_point_variant
         - loss_reg_point_variant
         - loss_grad_point_variant
+
+        - loss_conf_densepose
+        - loss_reg_densepose
+        - loss_grad_densepose
 
 
 
@@ -177,6 +187,10 @@ loss:
   dynamic:
     weight: 1.0
     gradient_loss_fn: "normal" 
+    valid_range: 0.98
+  densepose:
+    weight: 1.0
+    gradient_loss_fn: "none" 
     valid_range: 0.98
   track: null
 
@@ -206,9 +220,9 @@ optim:
       - module_name: ["aggregator"]
         max_norm: 1.0   # feel free to reduce this if you see instabilities
         norm_type: 2
-      - module_name: ["depth"]
-        max_norm: 1.0   # feel free to reduce this if you see instabilities
-        norm_type: 2
+      # - module_name: ["depth"]
+      #   max_norm: 1.0   # feel free to reduce this if you see instabilities
+      #   norm_type: 2
       - module_name: ["camera"]
         max_norm: 1.0   # feel free to reduce this if you see instabilities
         norm_type: 2
@@ -218,19 +232,34 @@ optim:
       - module_name: ["decoder"]
         max_norm: 1.0   # feel free to reduce this if you see instabilities
         norm_type: 2
+      - module_name: ["densepose"]
+        max_norm: 1.0   # feel free to reduce this if you see instabilities
+        norm_type: 2
   options:
     lr:
+      # - scheduler:
+      #     _target_: fvcore.common.param_scheduler.CompositeParamScheduler
+      #     schedulers:
+      #       - _target_: fvcore.common.param_scheduler.LinearParamScheduler
+      #         start_value: 1e-8
+      #         end_value: 5e-5
+      #       - _target_: fvcore.common.param_scheduler.CosineParamScheduler
+      #         start_value: 5e-5
+      #         end_value: 1e-8
+      #     lengths: [0.05, 0.95]
+      #     interval_scaling: ['rescaled', 'rescaled']
       - scheduler:
           _target_: fvcore.common.param_scheduler.CompositeParamScheduler
           schedulers:
-            - _target_: fvcore.common.param_scheduler.LinearParamScheduler
-              start_value: 1e-8
-              end_value: 5e-5
+            # - _target_: fvcore.common.param_scheduler.LinearParamScheduler
+            #   start_value: 1e-8
+            #   end_value: 5e-5
             - _target_: fvcore.common.param_scheduler.CosineParamScheduler
               start_value: 5e-5
               end_value: 1e-8
-          lengths: [0.05, 0.95]
-          interval_scaling: ['rescaled', 'rescaled']
+          lengths: [1.0]
+          interval_scaling: ['rescaled']
+
     weight_decay:
       - scheduler:
           _target_: fvcore.common.param_scheduler.ConstantParamScheduler

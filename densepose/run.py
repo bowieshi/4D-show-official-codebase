@@ -378,7 +378,7 @@ def render_densepose(
     # os.makedirs("output", exist_ok=True)
     # os.makedirs("output/images_output", exist_ok=True)
     # os.makedirs("output/densepose_output", exist_ok=True)
-    # os.makedirs("output/track_p3d_output", exist_ok=True)
+    # # os.makedirs("output/track_p3d_output", exist_ok=True)
     # os.makedirs("output/ambiguous_mask_output", exist_ok=True)
     # for batch_id, each in enumerate(human_cnt):
     #     for i in range(S):
@@ -387,9 +387,9 @@ def render_densepose(
     #         cv2.imwrite(
     #             f"output/densepose_output/densepose_{i}.png", densepose
     #         )
-    #         np.save(
-    #             f"output/track_p3d_output/track_p3d_{i}.npy", track_p3d_per_img[batch_id][i].cpu().numpy()
-    #         )
+    #         # np.save(
+    #         #     f"output/track_p3d_output/track_p3d_{i}.npy", track_p3d_per_img[batch_id][i].cpu().numpy()
+    #         # )
     #         cv2.imwrite(
     #             f"output/ambiguous_mask_output/ambiguous_mask_{i}.png", (ambiguous_mask_per_img[batch_id][i].cpu().numpy() * 255).astype(np.uint8)
     #         )
