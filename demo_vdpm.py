@@ -18,6 +18,7 @@ from tqdm.auto import tqdm
 import viser
 import viser.transforms as viser_tf
 import cv2
+import open3d as o3d
 
 
 try:
@@ -308,7 +309,7 @@ def apply_sky_segmentation(conf: np.ndarray, image_folder: str) -> np.ndarray:
 
 parser = argparse.ArgumentParser(description="VGGT demo with viser for 3D visualization")
 parser.add_argument(
-    "--image_folder", type=str, default="examples/kitchen/images/", help="Path to folder containing images"
+    "--image_folder", type=str, default="/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/test_imgs/test_set", help="Path to folder containing images"
 )
 parser.add_argument("--use_point_map", action="store_true", help="Use point map instead of depth-based points")
 parser.add_argument("--background_mode", action="store_true", help="Run the viser server in background mode")
@@ -346,13 +347,16 @@ def main():
     print("Initializing and loading VDPM model...")
     # model = VGGT.from_pretrained("facebook/VGGT-1B")
     
-    cfg_path = "/home/boaoshi/VGGT-HMR/training/config/default.yaml"
+    cfg_path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/default.yaml"
     cfg = OmegaConf.load(cfg_path)
     model = VDPM(cfg.model.cfg)
     ckpt_path = args.ckpt
     if ckpt_path and os.path.exists(ckpt_path):
-        ckpt = torch.load(ckpt_path, map_location="cpu")["model"]
-        model.load_state_dict(ckpt)
+        # ckpt = torch.load(ckpt_path, map_location="cpu")["model"]
+        # model.load_state_dict(ckpt)
+
+        ckpt = torch.load(ckpt_path, map_location="cpu")
+        model.load_state_dict(ckpt, strict=False)  # allow missing keys for now
 
     model.eval()
     model = model.to(device)
@@ -367,8 +371,7 @@ def main():
 
     print("Running inference...")
     dtype = torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16
-
-    print("images: ", images.shape)
+    
     batch = {"images": images.unsqueeze(0)}  # add batch dimension
     with torch.no_grad():
         with torch.cuda.amp.autocast(dtype=dtype):
@@ -389,18 +392,59 @@ def main():
             predictions[key] = predictions[key].detach().float().cpu().numpy()  # remove batch dimension and convert to numpy
         print("key: ", key, " shape: ", predictions[key].shape)
     os.makedirs("output_preds", exist_ok=True)
-    os.makedirs("output_preds/densepose_maps_list", exist_ok=True)
-    os.makedirs("output_preds/densepose_maps_conf_list", exist_ok=True)
-    densepose_maps_list = predictions["densepose_maps_list"]
-    densepose_maps_conf_list = predictions["densepose_maps_conf_list"]
-    for t in range(densepose_maps_list.shape[0]):
-        for i in range(densepose_maps_list.shape[1]):
-            dp_map = densepose_maps_list[t, 0, i]
-            conf_map = densepose_maps_conf_list[t, 0, i]
-            dp_map_w_conf = dp_map * (conf_map[..., None] > 0.9)
-            cv2.imwrite(f"output_preds/densepose_maps_list/dp_map_t{t}_i{i}.png", (dp_map * 255).astype(np.uint8))
-            cv2.imwrite(f"output_preds/densepose_maps_conf_list/dp_map_conf_t{t}_i{i}.png", (conf_map * 255).astype(np.uint8))
+    print('batch["images"]: ', batch["images"].shape)
+    rgb = batch["images"][0].permute(0, 2, 3, 1).cpu().numpy()  # (S, H, W, 3)
+    if "densepose_maps_list" in predictions:
+        os.makedirs("output_preds/densepose_maps_list", exist_ok=True)
+        os.makedirs("output_preds/densepose_maps_conf_list", exist_ok=True)
 
+        densepose_maps_list = predictions["densepose_maps_list"]
+        densepose_maps_conf_list = predictions["densepose_maps_conf_list"]
+    pointmaps_variant = predictions["pointmaps_variant"]
+    print("pointmaps_variant: ", pointmaps_variant.shape)
+    for i in range(pointmaps_variant.shape[1]):
+        point_map = pointmaps_variant[0, i]
+        if "densepose_maps_list" in predictions:
+            color = densepose_maps_list[0, 0, i] * 255
+        else:
+            color = rgb[i] * 255
+        # save color point cloud to ply, using open3d
+        pcd = o3d.geometry.PointCloud()
+        pcd.points = o3d.utility.Vector3dVector(point_map.reshape(-1, 3))
+        pcd.colors = o3d.utility.Vector3dVector(color.reshape(-1, 3) / 255)
+        o3d.io.write_point_cloud(f"output_preds/point_map_variant_i{i}.ply", pcd)
+
+
+    if "densepose_maps_list" in predictions:
+        for t in range(densepose_maps_list.shape[0]):
+            for i in range(densepose_maps_list.shape[1]):
+                dp_map = densepose_maps_list[t, 0, i]
+                conf_map = densepose_maps_conf_list[t, 0, i]
+                dp_map_w_conf = dp_map * (conf_map[..., None] > 0.9)
+                cv2.imwrite(f"output_preds/densepose_maps_list/dp_map_t{t}_i{i}.png", (dp_map * 255).astype(np.uint8))
+                cv2.imwrite(f"output_preds/densepose_maps_conf_list/dp_map_conf_t{t}_i{i}.png", (conf_map * 255).astype(np.uint8))
+
+    pointmaps_invariant = predictions["pointmaps_invariant"]
+    pointmaps_invariant_conf = predictions["pointmaps_invariant_conf"]
+    print("pointmaps_invariant: ", pointmaps_invariant.shape)
+    # pointmaps_invariant:  (4, 1, 4, 294, 518, 3)
+
+    T, B, S, H, W, _ = pointmaps_invariant.shape
+    for t in range(T):
+        for i in range(S):
+            point_map = pointmaps_invariant[t, 0, i]
+            conf_map = pointmaps_invariant_conf[t, 0, i]
+            if "densepose_maps_list" in predictions:
+                color = densepose_maps_list[t, 0, i] * 255
+            else:
+                color = rgb[i] * 255
+            # save color point cloud to ply, using open3d
+            pcd = o3d.geometry.PointCloud()
+            pcd.points = o3d.utility.Vector3dVector(point_map.reshape(-1, 3))
+            pcd.colors = o3d.utility.Vector3dVector(color.reshape(-1, 3) / 255)
+            o3d.io.write_point_cloud(f"output_preds/point_map_invariant_t{t}_i{i}.ply", pcd)
+            
+            
     # if args.use_point_map:
     #     print("Visualizing 3D points from point map")
     # else:
@@ -426,4 +470,5 @@ def main():
 if __name__ == "__main__":
     main()
 
-# python demo_vdpm.py --image_folder /home/boaoshi/VGGT-HMR/test_imgs --ckpt /home/boaoshi/VGGT-HMR/training/logs/exp001/ckpts/checkpoint_20.pt
+# python demo_vdpm.py --image_folder test_imgs/test_set6 --ckpt training/logs/exp_01_new_weighted_densepose_loss_point_loss_mask_fixed_test_uncertainty/ckpts/checkpoint_480.pt
+# python demo_vdpm.py --image_folder test_imgs/test_set6 --ckpt /vast/home/b/boaoshi/.cache/torch/hub/checkpoints/vdpm_model.pt

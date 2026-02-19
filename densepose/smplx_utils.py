@@ -7,6 +7,7 @@ import os
 
 from densepose.smplx_openpose import SMPLX
 from densepose.renderer_pyrd import Renderer
+from densepose.transform_utils import axis_angle_to_rotation_6d_torch, rot6d_to_axis_angle_torch
 
 def save_color_pcl(pcl, color, dir, fn):
     # pcl: (n, 3)
@@ -107,25 +108,105 @@ def get_smplx_mesh(smplx_params, gender, smplx_models):
     vertices, joints = get_smplx_vertices(poses, betas, trans, gender, openpose_smplx=True , **smplx_models)
     return vertices, smplx_models["model_male"].faces
 
-def transform_smplx(smplx_params, gender, cam_ext_i, smplx_models):
-    smplx_params = smplx_params.transpose(1, 0, 2)
-    for smplx_param_each, gender_each in zip(smplx_params, gender):
-        for i in range(smplx_param_each.shape[0]):
-            pose, transl, beta  = smplx_param_each[i, :165], smplx_param_each[i, 165:168], smplx_param_each[i, 168:184]
-            gender_each = "male" if gender_each == 0 else "female"
+def get_smplx_joints(smplx_params, gender, smplx_models):
+    poses, trans, betas = smplx_params[:, :165], smplx_params[:, 165:168], smplx_params[:, 168:184]
+    vertices, joints = get_smplx_vertices(poses, betas, trans, gender, openpose_smplx=True, **smplx_models)
+    return vertices, joints
 
-            cam_rotmat = cam_ext_i[0, :3, :3]
-            new_global_orient = cv2.Rodrigues(np.dot(cam_rotmat, cv2.Rodrigues(pose[:3])[0]))[0].T[0]
-            verts_local, joints_local = get_smplx_vertices(pose, beta, np.zeros(3), gender_each, openpose_smplx=False, **smplx_models)
-            j0 = joints_local[0].detach().cpu().numpy()
-            l_translation_ = np.matmul(cam_rotmat, (transl + j0).T).T
-            new_translation = l_translation_ - j0 + cam_ext_i[0, :3, 3]
+def axis_angle_to_matrix(aa):
+    """
+    aa: (B, 3)
+    return: (B, 3, 3)
+    """
+    B = aa.shape[0]
+    angle = torch.linalg.norm(aa, dim=1, keepdim=True).clamp(min=1e-8)
+    axis = aa / angle
 
-            smplx_paramas_new = np.concatenate([new_global_orient, pose[3:], new_translation, beta], axis=0)
-            smplx_param_each[i, :] = smplx_paramas_new
-    
+    x, y, z = axis.unbind(dim=1)
+    zero = torch.zeros_like(x)
+
+    K = torch.stack([
+        zero, -z,    y,
+        z,    zero, -x,
+        -y,   x,    zero
+    ], dim=1).reshape(B, 3, 3)
+
+    eye = torch.eye(3, device=aa.device).unsqueeze(0)
+    sin = torch.sin(angle).view(B, 1, 1)
+    cos = torch.cos(angle).view(B, 1, 1)
+
+    R = eye + sin * K + (1 - cos) * (K @ K)
+    return R
+
+def matrix_to_axis_angle(R):
+    """
+    R: (B, 3, 3)
+    return: (B, 3)
+    """
+    cos = (R[:, 0, 0] + R[:, 1, 1] + R[:, 2, 2] - 1) / 2
+    cos = cos.clamp(-1 + 1e-6, 1 - 1e-6)
+
+    angle = torch.acos(cos)
+    sin = torch.sin(angle)
+
+    rx = R[:, 2, 1] - R[:, 1, 2]
+    ry = R[:, 0, 2] - R[:, 2, 0]
+    rz = R[:, 1, 0] - R[:, 0, 1]
+
+    axis = torch.stack([rx, ry, rz], dim=1) / (2 * sin.unsqueeze(1))
+    return axis * angle.unsqueeze(1)
+
+
+def transform_smplx(smplx_params, cam_ext_i, smplx_models, gender="neutral"):
+    pose, transl, beta  = smplx_params[:, :165].float(), smplx_params[:, 165:168].float(), smplx_params[:, 168:184].float()
+
+    cam_rotmat = cam_ext_i[:3, :3].float()
+    # new_global_orient = cv2.Rodrigues(np.dot(cam_rotmat, cv2.Rodrigues(pose[:3])[0]))[0].T[0]
+    new_global_orient = matrix_to_axis_angle(cam_rotmat.unsqueeze(0) @ axis_angle_to_matrix(pose[:, :3]))
+    verts_local, joints_local = get_smplx_vertices(pose, beta, torch.zeros_like(transl).to(pose.device), gender, openpose_smplx=False, **smplx_models)
+    j0 = joints_local[:, 0].detach()
+    l_translation_ = torch.matmul(cam_rotmat, (transl + j0).T).T
+    new_translation = l_translation_ - j0 + cam_ext_i[:3, 3].unsqueeze(0)
+
+    smplx_paramas_new = torch.concat([new_global_orient, pose[:, 3:], new_translation, beta], dim=1)
+    return smplx_paramas_new
+
+def transform_smplx_unique_ext(smplx_params, cam_ext, smplx_models, gender="neutral"):
+    batch_shape = smplx_params.shape[:-1]
+    smplx_params = smplx_params.reshape(-1, smplx_params.shape[-1])
+    cam_ext = cam_ext.reshape(-1, 4, 4)
+    pose, transl, beta  = smplx_params[:, :165].float(), smplx_params[:, 165:168].float(), smplx_params[:, 168:184].float()
+
+    cam_rotmat = cam_ext[:, :3, :3].float()
+    # new_global_orient = cv2.Rodrigues(np.dot(cam_rotmat, cv2.Rodrigues(pose[:3])[0]))[0].T[0]
+    new_global_orient = matrix_to_axis_angle(torch.einsum("nij, njk->nik", cam_rotmat, axis_angle_to_matrix(pose[:, :3])))
+    verts_local, joints_local = get_smplx_vertices(pose, beta, torch.zeros_like(transl).to(pose.device), gender, openpose_smplx=False, **smplx_models)
+    j0 = joints_local[:, 0].detach()
+    l_translation_ = torch.einsum("nij, nj->ni", cam_rotmat, (transl + j0))
+    new_translation = l_translation_ - j0 + cam_ext[:, :3, 3]
+
+    smplx_paramas_new = torch.concat([new_global_orient, pose[:, 3:], new_translation, beta], dim=1)
+    return smplx_paramas_new.reshape(*batch_shape, -1)
+
+def smplx_params_from184_to145(smplx_params):
+    B, D = smplx_params.shape
+    poses_aa, transl, shape = smplx_params[:, :165].reshape(-1, 55, 3), smplx_params[:, 165:168], smplx_params[:, 168:184]
+    poses_aa = poses_aa[:, :22].reshape(-1, 22, 3)
+    poses_rot6d = axis_angle_to_rotation_6d_torch(poses_aa)
+    shape = shape[:, :10]
+    smplx_params = torch.cat([poses_rot6d.reshape(B, -1), transl.reshape(B, -1), shape.reshape(B, -1)], dim=-1)
     return smplx_params
 
+
+def smplx_params_from145_to184(smplx_params):
+    B, D = smplx_params.shape
+    poses_rot6d, transl, shape = smplx_params[:, :132].reshape(-1, 22, 6), smplx_params[:, 132:135], smplx_params[:, 135:145]
+    # expand pose from 22 to 55
+    poses_rot6d = torch.cat([poses_rot6d, torch.zeros(B, 33, 6, device=smplx_params.device)], dim=1)
+    poses_aa = rot6d_to_axis_angle_torch(poses_rot6d)
+    shape = torch.cat([shape[:, :10], torch.zeros(B, 6, device=smplx_params.device)], dim=1)
+    smplx_params = torch.cat([poses_aa.reshape(B, -1), transl.reshape(B, -1), shape.reshape(B, -1)], dim=-1)
+    return smplx_params
 
 # def visualize_smplx(extrinsic, intrinsic, smplx_params, smplx_models, gender, images, img_save_path="output/smplx_vis"):
 #     print("smplx_params: ", smplx_params.shape)
@@ -190,7 +271,6 @@ def render_mesh_open3d_square(
         cx=float(intrinsic[0, 2]),
         cy=float(intrinsic[1, 2]),
     )
-    print("intr: ", intr)
 
     renderer = o3d.visualization.rendering.OffscreenRenderer(res, res)
     scene = renderer.scene
@@ -253,6 +333,20 @@ def visualize_full(image, verts, faces, focal_length):
     h,w,c = image.shape
 
     renderer = Renderer(focal_length=focal_length, img_w=w, img_h=h, faces=faces)
-    front_view = renderer.render_front_view(verts.unsqueeze(0).detach().cpu().numpy(),
-                                    bg_img_rgb=image[:, :, ::-1].copy())
+    front_view = renderer.render_front_view(verts, bg_img_rgb=image[:, :, ::-1].copy())
     return front_view
+
+def visualize_smplx_overlay(smplx_params, images, intrinsic, smplx_models):
+    verts, faces = get_smplx_mesh(smplx_params.unsqueeze(0), "neutral", smplx_models)
+    # set color to white
+    # print("verts: ", type(verts))
+    # print("verts: ", verts.shape)
+    # print("faces: ", type(faces))
+    # print("intrinsic: ", type(intrinsic))
+    # print("images: ", type(images))
+    verts_np = verts.squeeze(0).detach().float().cpu().numpy().astype(np.float64)
+    color_np = np.ones_like(verts_np)
+    smplx_image = render_mesh_open3d(verts_np, faces, color_np, np.eye(4), intrinsic, images.shape[:2])
+    # overlay smplx_image on top of original image
+    overlay = cv2.addWeighted(images, 0.5, smplx_image, 0.5, 0)
+    return overlay

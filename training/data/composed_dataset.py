@@ -120,6 +120,7 @@ class ComposedDataset(Dataset, ABC):
         smplx_params_world_list = torch.from_numpy(batch["smplx_params_world_list"])
         view_index = torch.from_numpy(np.stack(batch["view_index"]).astype(np.int64))
         human_mask_list = torch.from_numpy(batch["human_mask_list"])
+        full_masks = torch.from_numpy(np.stack(batch["full_mask"]))
         ids = torch.from_numpy(batch["ids"])    # Frame indices sampled from the original sequence
 
 
@@ -148,6 +149,7 @@ class ComposedDataset(Dataset, ABC):
             "smplx_params_world_list": smplx_params_world_list,
             "view_index": view_index, 
             "human_mask_list": human_mask_list,
+            "full_masks": full_masks, 
         }
 
         # --- Track Processing (if enabled) ---

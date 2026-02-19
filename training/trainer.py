@@ -17,7 +17,6 @@ os.environ["HYDRA_FULL_ERROR"] = "1"
 # Enables asynchronous error handling for NCCL, which can prevent hangs.
 os.environ["NCCL_ASYNC_ERROR_HANDLING"] = "1"
 
-
 import contextlib
 import gc
 import json
@@ -33,8 +32,14 @@ import cv2
 import os
 import sys
 import pickle
+import open3d as o3d
 
 import torch
+
+torch.backends.cuda.enable_flash_sdp(False)
+torch.backends.cuda.enable_mem_efficient_sdp(False)
+torch.backends.cuda.enable_math_sdp(True)
+
 import torch.distributed as dist
 import torch.nn as nn
 import torchvision
@@ -55,7 +60,7 @@ from train_utils.optimizer import construct_optimizers
 # from distill.hmr2.utils.renderer import Renderer, cam_crop_to_full
 # from distill.hmr2.utils.geometry import rot6d_to_rotmat
 
-sys.path.append('/home/boaoshi/VGGT-HMR')
+sys.path.append('/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR')
 # from hmr4d.utils.smplx_utils import make_smplx
 # from hmr4d.utils.render_utils import render_color
 
@@ -64,6 +69,8 @@ from densepose.run import render_densepose
 from densepose.smplx_openpose import SMPLX as SMPLX
 from vggt.dpm.model import VDPM
 from render_pyrd import Renderer
+
+from densepose.smplx_utils import visualize_smplx_overlay, visualize_full, get_smplx_mesh, smplx_params_from145_to184
 
 LIGHT_BLUE=(0.65098039,  0.74117647,  0.85882353)
 DEFAULT_MEAN = 255. * np.array([0.485, 0.456, 0.406])
@@ -305,6 +312,101 @@ def rot6d_to_axis_angle(x):
     aa = rotmat_to_axis_angle(rotmat)  # (..., 3)
     return aa
 
+
+def save_pcl(filename, point_map, images):
+    # use open3d
+    pcd = o3d.geometry.PointCloud()
+    # point_map: torch.Size([4, 518, 518, 3])
+    points = point_map.reshape(-1, 3)
+    colors = images.reshape(-1, 3)
+    pcd.points = o3d.utility.Vector3dVector(points)
+    pcd.colors = o3d.utility.Vector3dVector(colors)
+    o3d.io.write_point_cloud(filename, pcd)
+
+
+def render_point_map(
+    point_map: np.ndarray,
+    color: np.ndarray,
+    intrinsic: np.ndarray,
+    camera_pos=np.array([0.0, 0.0, 0.0], dtype=np.float32),
+):
+    """
+    Render a colored point map into an image using a pinhole camera.
+
+    Args:
+        point_map: (H, W, 3) world coordinates
+        color:     (H, W, 3) RGB colors
+        intrinsic: (3, 3) camera intrinsics
+        camera_pos:(3,) camera position in world coords
+
+    Returns:
+        image: (H, W, 3) rendered image
+    """
+
+    H, W, _ = point_map.shape
+
+    # -----------------------------
+    # 1. Camera extrinsics (look-at)
+    # -----------------------------
+    points = point_map.reshape(-1, 3)
+    colors = color.reshape(-1, 3)
+    color = color[:, ::-1]  # convert RGB to BGR for OpenCV
+
+    look_at = points.mean(axis=0)
+
+    forward = look_at - camera_pos
+    forward /= np.linalg.norm(forward)
+
+    forward = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+    up = np.array([0.0, -1.0, 0.0], dtype=np.float32)
+
+    right = np.cross(forward, up)
+    right /= np.linalg.norm(right)
+
+    up = np.cross(right, forward)
+
+    # World → Camera rotation
+    R = np.stack([right, up, forward], axis=0)  # (3,3)
+    t = -R @ camera_pos
+
+    # -----------------------------
+    # 2. Transform points to camera
+    # -----------------------------
+    cam_pts = (R @ points.T).T + t  # (N,3)
+
+    z = cam_pts[:, 2]
+    valid = z > 1e-6
+    cam_pts = cam_pts[valid]
+    colors = colors[valid]
+    z = z[valid]
+
+    # -----------------------------
+    # 3. Project to image plane
+    # -----------------------------
+    fx, fy = intrinsic[0, 0], intrinsic[1, 1]
+    cx, cy = intrinsic[0, 2], intrinsic[1, 2]
+
+    u = (cam_pts[:, 0] * fx / z + cx).astype(np.int32)
+    v = (cam_pts[:, 1] * fy / z + cy).astype(np.int32)
+
+    inside = (u >= 0) & (u < W) & (v >= 0) & (v < H)
+    u, v, z, colors = u[inside], v[inside], z[inside], colors[inside]
+
+    # -----------------------------
+    # 4. Z-buffer rendering
+    # -----------------------------
+    image = np.zeros((H, W, 3), dtype=np.float32)
+    depth = np.full((H, W), np.inf, dtype=np.float32)
+
+    for ui, vi, zi, ci in zip(u, v, z, colors):
+        if zi < depth[vi, ui]:
+            depth[vi, ui] = zi
+            image[vi, ui] = ci
+    # flip image
+    image = np.flip(image, axis=0)
+    return np.clip(image, 0, 255).astype(np.uint8)
+
+
 class Trainer:
     """
     A generic trainer for DDP training. This should naturally support multi-node training.
@@ -322,6 +424,7 @@ class Trainer:
     def __init__(
         self,
         *,
+        exp_name: str,
         data: Dict[str, Any],
         model: Dict[str, Any],
         logging: Dict[str, Any],
@@ -340,6 +443,7 @@ class Trainer:
         env_variables: Optional[Dict[str, Any]] = None,
         accum_steps: int = 1,
         model_folder: str = "/mnt/kostas-graid/datasets/boaoshi/BEDLAM/data_processing/bedlam_data/body_models/smplx_neutral_head/models_lockedhead/smplx",
+        densepose_rgb_path: str = "densepose/smplx_densepose.npz",
         **kwargs,
     ):
         """
@@ -367,6 +471,8 @@ class Trainer:
         
         self._setup_env_variables(env_variables)
         self._setup_timers()
+
+        self.exp_name = exp_name
 
         # Store Hydra configurations
         self.data_conf = data
@@ -409,13 +515,13 @@ class Trainer:
         self._setup_components()
         self._setup_dataloaders()
         
-        smplx_model_male = SMPLX(model_folder, gender='male', ext='npz', num_betas=16, flat_hand_mean=True, use_pca=False)
-        smplx_model_female = SMPLX(model_folder, gender='female', ext='npz', num_betas=16, flat_hand_mean=True, use_pca=False)
-        smplx_model_neutral = SMPLX(model_folder, gender='neutral', ext='npz', flat_hand_mean=True, num_betas=16, use_pca=False)
+        smplx_model_male = SMPLX(model_folder, gender='male', ext='npz', num_betas=16, flat_hand_mean=True, use_pca=False).to(self.device)
+        smplx_model_female = SMPLX(model_folder, gender='female', ext='npz', num_betas=16, flat_hand_mean=True, use_pca=False).to(self.device)
+        smplx_model_neutral = SMPLX(model_folder, gender='neutral', ext='npz', flat_hand_mean=True, num_betas=16, use_pca=False).to(self.device)
         
         self.smplx_models = {'model_male': smplx_model_male, 'model_female': smplx_model_female, 'model_neutral': smplx_model_neutral}
 
-        self.densepose_rgb_path = "/home/boaoshi/VGGT-HMR/densepose/smplx_densepose.npz"
+        self.densepose_rgb_path = densepose_rgb_path
         # with open(self.densepose_rgb_path,'rb') as f:
         #     smplx_color_data = pickle.load(f, encoding='latin1')
         smplx_color_data = np.load(self.densepose_rgb_path, allow_pickle=True)
@@ -442,8 +548,8 @@ class Trainer:
         
         if self.rank == 0:
             wandb.init(
-                project="VDPM-HMR",
-                name="exp_04_new_weighted_densepose_loss_point_loss", 
+                project="VDPM-HMR-B200",
+                name=self.exp_name, 
                 resume=False
             )
         
@@ -484,7 +590,6 @@ class Trainer:
 
         with g_pathmgr.open(ckpt_path, "rb") as f:
             checkpoint = torch.load(f, map_location="cpu")
-        
         # Load model state
         model_state_dict = checkpoint["model"] if "model" in checkpoint else checkpoint
         missing, unexpected = self.model.load_state_dict(
@@ -494,9 +599,10 @@ class Trainer:
             logging.info(f"Model state loaded. Missing keys: {missing or 'None'}. Unexpected keys: {unexpected or 'None'}.")
 
         # Load optimizer state if available and in training mode
-        if "optimizer" in checkpoint:
-            logging.info(f"Loading optimizer state dict (rank {self.rank})")
-            self.optims.optimizer.load_state_dict(checkpoint["optimizer"])
+        # if "optimizer" in checkpoint:
+        #     logging.info(f"Loading optimizer state dict (rank {self.rank})")
+        #     print(checkpoint["optimizer"])
+        #     self.optims.optimizer.load_state_dict(checkpoint["optimizer"])
 
         # Load training progress
         if "prev_epoch" in checkpoint:
@@ -870,7 +976,7 @@ class Trainer:
                 logging.warning(
                     f"Skipping scheduler update since the training is at the end, i.e, {self.where} of [0,1]."
                 )
-                    
+            
             # Log schedulers
             if self.steps[phase] % self.logging_conf.log_freq == 0:
                 for i, optim in enumerate(self.optims):
@@ -959,7 +1065,7 @@ class Trainer:
                     enabled=self.optim_conf.amp.enabled,
                     dtype=amp_type,
                 ):
-                    loss_dict = self._step(
+                    loss_dict, predictions = self._step(
                         chunked_batch, self.model, phase, loss_meters
                     )
 
@@ -969,6 +1075,7 @@ class Trainer:
                 batch_size = chunked_batch["images"].shape[0]
 
                 if not math.isfinite(loss.item()):
+                    print("loss_dict: ", loss_dict)
                     error_msg = f"Loss is {loss.item()}, attempting to stop training"
                     logging.error(error_msg)
                     return
@@ -976,6 +1083,119 @@ class Trainer:
                 loss /= accum_steps
                 self.scaler.scale(loss).backward()
                 loss_meters[loss_key].update(loss.item(), batch_size)
+            
+            batch = chunked_batch
+            y_hat = predictions
+            output_dir = self.exp_name
+            os.makedirs(f"logs/{output_dir}", exist_ok=True)
+
+            if self.rank == 0 and self.steps[phase] % 20 == 0:
+                os.makedirs(f"logs/{output_dir}/smplx_vis", exist_ok=True)
+                pred_smplx_params = y_hat["smplx_params"]  # (N, S, D)
+                B, S, D = pred_smplx_params.shape
+                pred_smplx_params = smplx_params_from145_to184(pred_smplx_params.reshape(-1, D)).reshape(B, S, -1)
+                gt_smplx_params = batch["smplx_params_world_list"]
+                rbg_images = batch["images"]  # [B, S, 3, H, W]
+                intrinsic = batch["intrinsics"]  # [B, S, 3, 3]
+                
+                sampled_idx_list = y_hat["sampled_idx_list"]
+                gt_smplx_params_sampled = []
+                for i in range(len(gt_smplx_params)):
+                    gt_smplx_params_sampled.append(gt_smplx_params[i][sampled_idx_list[i]])
+                gt_smplx_params_sampled = torch.stack(gt_smplx_params_sampled, dim=0)  # (N, S, D)
+
+                B, S, D = gt_smplx_params_sampled.shape # (N, S, 184)
+                gt_smplx_params = gt_smplx_params_sampled
+                # gt_smplx_params_184 = gt_smplx_params_sampled.reshape(-1, D)
+                # gt_smplx_params_145 = smplx_params_from184_to145(gt_smplx_params_184) # (N, S, 145)
+                # smplx_vis_dict = {
+                #     "gt_smplx_params": gt_smplx_params_sampled,
+                #     "pred_smplx_params": y_hat["smplx_params"],
+                #     "intrinsic": intrinsic, 
+                #     "rgb_images": rbg_images,
+                # }
+                # torch.save(smplx_vis_dict, f"logs/{output_dir}/smplx_vis/smplx_gt_epoch{self.epoch}_step{self.steps[phase]}.pt")
+                os.makedirs(f"logs/{output_dir}/smplx_overlay_gt", exist_ok=True)
+                os.makedirs(f"logs/{output_dir}/smplx_overlay_pred", exist_ok=True)
+                for i in range(S):
+                    rbg_images_each = rbg_images[0, i].permute(1, 2, 0).float().cpu().numpy()
+
+                    verts_gt, faces = get_smplx_mesh(gt_smplx_params[0][i].unsqueeze(0), "neutral", self.smplx_models)
+                    verts_gt_np = verts_gt.detach().float().cpu().numpy().astype(np.float64)
+                    smplx_overlay_gt = visualize_full(rbg_images_each, verts_gt_np, faces, intrinsic[0, i, 0, 0].item())
+                    smplx_overlay_gt = (smplx_overlay_gt * 255).clip(0, 255).astype(np.uint8)
+                    cv2.imwrite(f"logs/{output_dir}/smplx_overlay_gt/smplx_overlay_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", smplx_overlay_gt)
+
+                    verts_pred, faces = get_smplx_mesh(pred_smplx_params[0][i].unsqueeze(0), "neutral", self.smplx_models)
+                    verts_pred_np = verts_pred.detach().float().cpu().numpy().astype(np.float64)
+                    smplx_overlay_pred = visualize_full(rbg_images_each, verts_pred_np, faces, intrinsic[0, i, 0, 0].item())
+                    smplx_overlay_pred = (smplx_overlay_pred * 255).clip(0, 255).astype(np.uint8)
+                    cv2.imwrite(f"logs/{output_dir}/smplx_overlay_pred/smplx_overlay_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", smplx_overlay_pred)
+
+            #     densepose_maps_list = y_hat['densepose_maps_list']  # List of [B, 3, H, W]
+            #     B, S, C, H, W = densepose_maps_list[0].shape
+            #     os.makedirs("output4", exist_ok=True)
+            #     # os.makedirs("output4/rgb_images", exist_ok=True)
+            #     # os.makedirs("output4/full_masks", exist_ok=True)
+            #     # os.makedirs("output4/dynamic_mask", exist_ok=True)
+            #     os.makedirs("output4/track_p3d", exist_ok=True)
+            #     os.makedirs("output4/pred_dynamic", exist_ok=True)
+            #     # os.makedirs("output4/world_points", exist_ok=True)
+
+            #     pred_dynamic = y_hat["pointmaps_invariant"]  # (B, S, S, H, W, 3)
+            #     pred_dynamic = torch.stack(pred_dynamic, dim=1)
+
+            #     # batch["track_p3d"] torch.Size([12, 3, 3, 518, 518, 3])                          
+            #     # batch["images"] torch.Size([12, 3, 3, 518, 518])                                
+            #     # world_points torch.Size([12, 3, 518, 518, 3])
+            #     frm = 0
+            #     for i in range(S):
+            #         # cv2.imwrite(f"output4/rgb_images/rgb_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", np.clip(rbg_images[0, i].permute(1, 2, 0).detach().cpu().numpy() * 255.0, 0, 255).astype(np.uint8))
+            #         # cv2.imwrite(f"output4/full_masks/full_mask_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", (full_masks[0, i].detach().cpu().numpy() * 255.0).astype(np.uint8))
+            #         save_pcl(f"output4/track_p3d/track_p3d_epoch{self.epoch}_step{self.steps[phase]}_view{i}.ply", batch["track_p3d"][0, i, frm].detach().cpu().numpy(), batch["images"][0, frm].permute(1, 2, 0).detach().cpu().numpy())
+            #         save_pcl(f"output4/pred_dynamic/pred_dynamic_epoch{self.epoch}_step{self.steps[phase]}_view{i}.ply", pred_dynamic[0, i, frm].detach().cpu().numpy(), batch["images"][0, frm].permute(1, 2, 0).detach().cpu().numpy())
+            #         # save_pcl(f"output4/world_points/world_point_epoch{self.epoch}_step{self.steps[phase]}_view{i}.ply", batch["world_points"][0, i].detach().cpu().numpy(), batch["images"][0, i].permute(1, 2, 0).detach().cpu().numpy())
+            #         # cv2.imwrite(f"output4/dynamic_mask/dynamic_mask_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", (batch["dynamic_mask"][0, i].detach().cpu().numpy() * 255.0).astype(np.uint8))
+            if self.rank == 0 and self.steps[phase] % 20 == 0:
+                point_map = y_hat["pointmaps_variant"]
+                # if "pointmaps_variant" in y_hat:
+                #     pred_dynamic = y_hat["pointmaps_invariant"]  # (B, S, S, H, W, 3)
+                #     pred_dynamic = torch.stack(pred_dynamic, dim=1)
+                B, S, H, W, _ =  point_map.shape
+                # torch.Size([1, 3, 518, 518, 3])
+                os.makedirs(f"logs/{output_dir}", exist_ok=True)
+                os.makedirs(f"logs/{output_dir}/rgb_images", exist_ok=True)
+                os.makedirs(f"logs/{output_dir}/densepose", exist_ok=True)
+                os.makedirs(f"logs/{output_dir}/densepose_gt", exist_ok=True)
+                os.makedirs(f"logs/{output_dir}/densepose_conf", exist_ok=True)
+                os.makedirs(f"logs/{output_dir}/variant_point_map", exist_ok=True)
+                # os.makedirs(f"logs/{output_dir}/dynamic_points", exist_ok=True)
+                # os.makedirs(f"logs/{output_dir}/track3d", exist_ok=True)
+                if "densepose_maps_variant_list" in y_hat:
+                    densepose_maps_list = y_hat['densepose_maps_variant_list']  # List of [B, 3, H, W]
+                    densepose_maps_conf_list = y_hat["densepose_maps_conf_variant_list"]
+                    densepose = batch['densepose']
+                for i in range(min(S, 5)):
+                    # frm = 0
+                    # dynamic_point_map = pred_dynamic[0, i, frm].detach().cpu().numpy()
+                    color = np.clip(batch["images"][0, i].permute(1, 2, 0).detach().cpu().numpy() * 255, 0, 255).astype(np.uint8)
+                    intrinsic = batch["intrinsics"][0, i].detach().cpu().numpy()
+
+                    pred_variant_point_map = y_hat["pointmaps_variant"][0, i].detach().cpu().numpy()  # (H, W, 3)
+                    variant_points_rgb = render_point_map(pred_variant_point_map, color, intrinsic)
+                    cv2.imwrite(f"logs/{output_dir}/variant_point_map/variant_points_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", variant_points_rgb)
+                    cv2.imwrite(f"logs/{output_dir}/rgb_images/rgb_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", color)
+                    if "densepose_maps_variant_list" in y_hat:
+                        cv2.imwrite(f"logs/{output_dir}/densepose/densepose_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", np.clip(densepose_maps_list[0][i].detach().cpu().numpy() * 255.0, 0, 255).astype(np.uint8))
+                        cv2.imwrite(f"logs/{output_dir}/densepose_gt/densepose_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", (densepose[0, i].detach().cpu().numpy() * 255.0).astype(np.uint8))
+                        cv2.imwrite(f"logs/{output_dir}/densepose_conf/densepose_conf_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", (densepose_maps_conf_list[0][i].detach().cpu().numpy() * 255.0).astype(np.uint8))
+                    
+                    # dynamic_points_rgb = render_point_map(dynamic_point_map, color, intrinsic)
+                    # gt_track_rgb = render_point_map(batch["track_p3d"][0, i, frm].detach().cpu().numpy(), color, intrinsic)
+                    # cv2.imwrite(f"output4/dynamic_points/dynamic_points_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", dynamic_points_rgb)
+                    # cv2.imwrite(f"output4/track3d/track3d_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", gt_track_rgb)
+
+
 
 
     def _apply_batch_repetition(self, batch: Mapping) -> Mapping:
@@ -1006,14 +1226,17 @@ class Trainer:
         if self.data_conf.train.common_config.repeat_batch:
             batch = self._apply_batch_repetition(batch)
         # Normalize camera extrinsics and points. The function returns new tensors.
-        normalized_extrinsics, normalized_cam_points, normalized_world_points, normalized_depths, normalized_track_p3d = \
+        normalized_extrinsics, normalized_cam_points, normalized_world_points, normalized_depths, normalized_track_p3d, smplx_params_world_list, scale = \
             normalize_camera_extrinsics_and_points_batch(
                 extrinsics=batch["extrinsics"],
                 cam_points=batch["cam_points"],
                 world_points=batch["world_points"],
                 depths=batch["depths"],
                 track_p3d=batch["track_p3d"], 
-                point_masks=batch["point_masks"]
+                point_masks=batch["point_masks"], 
+                smplx_params_world_list=batch["smplx_params_world_list"], 
+                smplx_models=self.smplx_models, 
+                smplx_device=self.device
             )
 
         # Replace the original values in the batch with the normalized ones.
@@ -1021,22 +1244,23 @@ class Trainer:
         batch["cam_points"] = normalized_cam_points
         batch["world_points"] = normalized_world_points
         batch["depths"] = normalized_depths
+        batch["smplx_params_world_list"] = smplx_params_world_list
+        batch["scale"] = scale
 
         # normalized_track_p3d:     torch.Size([5, 4, 4, 518, 518, 3])                                                                                                            
         # normalized_world_points:  torch.Size([5, 4, 518, 518, 3])                                                                                                            
         # human_mask shape:         torch.Size([5, 4, 518, 518]) 
         # point_masks:              torch.Size([5, 4, 518, 518])
-        # ambiguous_mask            torch.Size([5, 4, 518, 518]) 
-        normalized_world_points_expand = normalized_world_points.unsqueeze(2).expand(-1, -1, normalized_track_p3d.shape[2], -1, -1, -1)
-        static_mask = batch["point_masks"] & (~batch["human_mask"])
-        batch["ambiguous_mask"] = (~batch["ambiguous_mask"]) * static_mask
-        human_mask_expand = batch["human_mask"].unsqueeze(2).unsqueeze(-1).expand(-1, -1, normalized_track_p3d.shape[2], -1, -1, 3)
-        static_mask_expand = static_mask.unsqueeze(2).unsqueeze(-1).expand(-1, -1, normalized_track_p3d.shape[2], -1, -1, 3)
-        merged_track_p3d = normalized_track_p3d * human_mask_expand + normalized_world_points_expand * static_mask_expand
-        # print("merged_track_p3d shape:", merged_track_p3d.shape)
-        # os.makedirs("output", exist_ok=True)
-        # np.save("output/debug_merged_track_p3d.npy", merged_track_p3d.cpu().numpy())
-        batch["track_p3d"] = merged_track_p3d
+        # ambiguous_mask            torch.Size([5, 4, 518, 518])
+
+        # normalized_world_points_expand = normalized_world_points.unsqueeze(2).expand(-1, -1, normalized_track_p3d.shape[2], -1, -1, -1)
+        # static_mask = batch["point_masks"] & (~batch["full_masks"])
+        # human_mask_expand = batch["dynamic_mask"].unsqueeze(2).unsqueeze(-1).expand(-1, -1, normalized_track_p3d.shape[2], -1, -1, 3)
+        # static_mask_expand = static_mask.unsqueeze(2).unsqueeze(-1).expand(-1, -1, normalized_track_p3d.shape[2], -1, -1, 3)
+        # merged_track_p3d = normalized_track_p3d * human_mask_expand + normalized_world_points_expand * static_mask_expand
+        # merged_track_p3d = merged_track_p3d.permute(0, 2, 1, 3, 4, 5).contiguous()
+        # batch["track_p3d"] = merged_track_p3d
+        # batch["static_mask"] = static_mask
         return batch
 
     def _process_batch_smplx_data(self, batch: Mapping):
@@ -1047,7 +1271,7 @@ class Trainer:
         cam_int = batch["intrinsics"] # torch.Size([B, 10, 3, 3])
         cam_ext = batch["extrinsics"] # torch.Size([B, 10, 3, 4])
         
-        densepose_per_img, track_p3d_per_img, human_mask, ambiguous_mask_per_img = render_densepose(
+        densepose_per_img, track_p3d_per_img, dynamic_mask_per_img = render_densepose(
             smplx_params_list=smplx_params_aa,
             human_mask_list=human_mask_list, 
             intrinsics=cam_int, 
@@ -1060,9 +1284,9 @@ class Trainer:
         )
         batch["densepose"] = densepose_per_img / 255.0
         batch["track_p3d"] = track_p3d_per_img
-        batch["human_mask"] = human_mask
-        batch["ambiguous_mask"] = ambiguous_mask_per_img
+        batch["dynamic_mask"] = dynamic_mask_per_img
         return batch
+
 
     def _step(self, batch, model: nn.Module, phase: str, loss_meters: dict):
         """
@@ -1073,23 +1297,9 @@ class Trainer:
         """
         # Forward pass
         y_hat = model.forward(batch)
-
-        if self.rank == 0 and self.steps[phase] % 10 == 0:
-            densepose_maps_list = y_hat['densepose_maps_list']  # List of [B, 3, H, W]
-            densepose = batch['densepose']
-            B, S, C, H, W = densepose_maps_list[0].shape
-            print("densepose_maps_list[0] shape:", densepose_maps_list[0].shape)
-            # torch.Size([1, 3, 518, 518, 3])
-            os.makedirs("output", exist_ok=True)
-            os.makedirs("output/densepose", exist_ok=True)
-            os.makedirs("output/densepose_gt", exist_ok=True)
-            for i in range(S):
-                cv2.imwrite(f"output/densepose/densepose_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", np.clip(densepose_maps_list[0][0, i].detach().cpu().numpy() * 255.0, 0, 255).astype(np.uint8))
-                cv2.imwrite(f"output/densepose_gt/densepose_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", (densepose[0, i].detach().cpu().numpy() * 255.0).astype(np.uint8))
-                
-
+        
         # Loss computation
-        loss_dict = self.loss(y_hat, batch)
+        loss_dict = self.loss(y_hat, batch, self.smplx_models)
         
         # Combine all data for logging
         log_data = {**y_hat, **loss_dict, **batch}
@@ -1100,7 +1310,7 @@ class Trainer:
             self._log_visual_smpl(log_data, phase, self.steps[phase])
 
         self.steps[phase] += 1
-        return loss_dict
+        return loss_dict, y_hat
     
     def _log_visual_smpl(self, data: Mapping, phase: str, step: int) -> None:
         # visualize_smpl
@@ -1327,3 +1537,8 @@ def visualize_smpl(smpl_param, image, kpts, bbx_xys, K_fullimg, R, T, body_model
 # self.trans_cams[seq_name][i]:  [   0.058656    -0.62515   -0.030675]                                                                                │·······················
 # self.trans_cams[seq_name][i]:  [   0.062307    -0.57434    -0.28413]                                                                                │·······················
 # self.trans_cams[seq_name][i]:  [  -0.011455    -0.59387   -0.045574]
+
+# export FLASH_ATTENTION_FORCE_DISABLE=0
+# export PYTORCH_ENABLE_FLASH_SDP=1
+# export PYTORCH_ENABLE_MEM_EFFICIENT_SDP=1
+# export PYTORCH_ENABLE_MATH_SDP=0

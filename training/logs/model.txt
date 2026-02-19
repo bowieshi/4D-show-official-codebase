@@ -84,67 +84,6 @@ VDPM(
       )
     )
   )
-  (decoder): Decoder(
-    (rope): RotaryPositionEmbedding2D()
-    (frame_blocks): ModuleList(
-      (0): ModuleList(
-        (0-3): 4 x ConditionalBlock(
-          (norm1): LayerNorm((2048,), eps=1e-05, elementwise_affine=False)
-          (modulation): Modulation(
-            (lin): Linear(in_features=2048, out_features=6144, bias=True)
-          )
-          (attn): Attention(
-            (qkv): Linear(in_features=2048, out_features=6144, bias=True)
-            (q_norm): LayerNorm((128,), eps=1e-05, elementwise_affine=True)
-            (k_norm): LayerNorm((128,), eps=1e-05, elementwise_affine=True)
-            (attn_drop): Dropout(p=0.0, inplace=False)
-            (proj): Linear(in_features=2048, out_features=2048, bias=True)
-            (proj_drop): Dropout(p=0.0, inplace=False)
-            (rope): RotaryPositionEmbedding2D()
-          )
-          (drop_path1): Identity()
-          (norm2): LayerNorm((2048,), eps=1e-05, elementwise_affine=True)
-          (mlp): Mlp(
-            (fc1): Linear(in_features=2048, out_features=8192, bias=True)
-            (act): GELU(approximate='none')
-            (fc2): Linear(in_features=8192, out_features=2048, bias=True)
-            (drop): Dropout(p=0.0, inplace=False)
-          )
-          (ls2): LayerScale()
-          (drop_path2): Identity()
-        )
-      )
-    )
-    (global_blocks): ModuleList(
-      (0): ModuleList(
-        (0-3): 4 x ConditionalBlock(
-          (norm1): LayerNorm((2048,), eps=1e-05, elementwise_affine=False)
-          (modulation): Modulation(
-            (lin): Linear(in_features=2048, out_features=6144, bias=True)
-          )
-          (attn): Attention(
-            (qkv): Linear(in_features=2048, out_features=6144, bias=True)
-            (q_norm): LayerNorm((128,), eps=1e-05, elementwise_affine=True)
-            (k_norm): LayerNorm((128,), eps=1e-05, elementwise_affine=True)
-            (attn_drop): Dropout(p=0.0, inplace=False)
-            (proj): Linear(in_features=2048, out_features=2048, bias=True)
-            (proj_drop): Dropout(p=0.0, inplace=False)
-            (rope): RotaryPositionEmbedding2D()
-          )
-          (drop_path1): Identity()
-          (norm2): LayerNorm((2048,), eps=1e-05, elementwise_affine=True)
-          (mlp): Mlp(
-            (fc1): Linear(in_features=2048, out_features=8192, bias=True)
-            (act): GELU(approximate='none')
-            (fc2): Linear(in_features=8192, out_features=2048, bias=True)
-            (drop): Dropout(p=0.0, inplace=False)
-          )
-          (ls2): LayerScale()
-          (drop_path2): Identity()
-        )
-      )
-    )
-  )
   (point_head): DPTHead(
     (norm): LayerNorm((2048,), eps=1e-05, elementwise_affine=True)
     (projects): ModuleList(
@@ -461,6 +400,114 @@ VDPM(
       (act): GELU(approximate='none')
       (fc2): Linear(in_features=1024, out_features=9, bias=True)
       (drop): Dropout(p=0, inplace=False)
+    )
+  )
+  (prompt_encoder): PromptEncoder(
+    (pe_layer): PositionEmbeddingRandom()
+    (mask_downscaling): Sequential(
+      (0): Conv2d(1, 16, kernel_size=(14, 14), stride=(14, 14))
+      (1): GELU(approximate='none')
+      (2): Conv2d(16, 1024, kernel_size=(1, 1), stride=(1, 1))
+    )
+    (no_mask_embed): Embedding(1, 1024)
+  )
+  (smpl_head): SMPLDecoder(
+    (transformer): TwoWayTransformer(
+      (layers): ModuleList(
+        (0-4): 5 x TwoWayAttentionBlock(
+          (self_attn): Attention(
+            (q_proj): Linear(in_features=1024, out_features=512, bias=True)
+            (k_proj): Linear(in_features=1024, out_features=512, bias=True)
+            (v_proj): Linear(in_features=1024, out_features=512, bias=True)
+            (out_proj): Linear(in_features=512, out_features=1024, bias=True)
+          )
+          (norm1): LayerNorm((1024,), eps=1e-05, elementwise_affine=True)
+          (cross_attn_token_to_image): Attention(
+            (q_proj): Linear(in_features=1024, out_features=512, bias=True)
+            (k_proj): Linear(in_features=1024, out_features=512, bias=True)
+            (v_proj): Linear(in_features=1024, out_features=512, bias=True)
+            (out_proj): Linear(in_features=512, out_features=1024, bias=True)
+          )
+          (norm2): LayerNorm((1024,), eps=1e-05, elementwise_affine=True)
+          (mlp): MLPBlock(
+            (lin1): Linear(in_features=1024, out_features=1024, bias=True)
+            (lin2): Linear(in_features=1024, out_features=1024, bias=True)
+            (act): ReLU()
+          )
+          (norm3): LayerNorm((1024,), eps=1e-05, elementwise_affine=True)
+        )
+      )
+      (final_attn_token_to_image): Attention(
+        (q_proj): Linear(in_features=1024, out_features=512, bias=True)
+        (k_proj): Linear(in_features=1024, out_features=512, bias=True)
+        (v_proj): Linear(in_features=1024, out_features=512, bias=True)
+        (out_proj): Linear(in_features=512, out_features=1024, bias=True)
+      )
+      (norm_final_attn): LayerNorm((1024,), eps=1e-05, elementwise_affine=True)
+    )
+    (smpl_token): Embedding(2, 1024)
+    (adaptor): Linear(in_features=2048, out_features=1024, bias=True)
+    (pose_head): MLP(
+      (layers): ModuleList(
+        (0): Linear(in_features=1024, out_features=1024, bias=True)
+        (1): Linear(in_features=1024, out_features=132, bias=True)
+      )
+    )
+    (transl_head): MLP(
+      (layers): ModuleList(
+        (0): Linear(in_features=1024, out_features=1024, bias=True)
+        (1): Linear(in_features=1024, out_features=3, bias=True)
+      )
+    )
+    (scale_head): MLP(
+      (layers): ModuleList(
+        (0): Linear(in_features=1024, out_features=1024, bias=True)
+        (1): Linear(in_features=1024, out_features=1, bias=True)
+      )
+    )
+    (shape_head): MLP(
+      (layers): ModuleList(
+        (0): Linear(in_features=1024, out_features=1024, bias=True)
+        (1): Linear(in_features=1024, out_features=10, bias=True)
+      )
+    )
+  )
+  (image_encoder): ImageEncoder(
+    (backbone): Dinov2Backbone(
+      (encoder): DinoVisionTransformer(
+        (patch_embed): PatchEmbed(
+          (proj): Conv2d(3, 1024, kernel_size=(14, 14), stride=(14, 14))
+          (norm): Identity()
+        )
+        (blocks): ModuleList(
+          (0-23): 24 x NestedTensorBlock(
+            (norm1): LayerNorm((1024,), eps=1e-06, elementwise_affine=True)
+            (attn): MemEffAttention(
+              (qkv): Linear(in_features=1024, out_features=3072, bias=True)
+              (attn_drop): Dropout(p=0.0, inplace=False)
+              (proj): Linear(in_features=1024, out_features=1024, bias=True)
+              (proj_drop): Dropout(p=0.0, inplace=False)
+            )
+            (ls1): LayerScale()
+            (drop_path1): Identity()
+            (norm2): LayerNorm((1024,), eps=1e-06, elementwise_affine=True)
+            (mlp): Mlp(
+              (fc1): Linear(in_features=1024, out_features=4096, bias=True)
+              (act): GELU(approximate='none')
+              (fc2): Linear(in_features=4096, out_features=1024, bias=True)
+              (drop): Dropout(p=0.0, inplace=False)
+            )
+            (ls2): LayerScale()
+            (drop_path2): Identity()
+          )
+        )
+        (norm): LayerNorm((1024,), eps=1e-06, elementwise_affine=True)
+        (head): Identity()
+      )
+    )
+    (neck): Sequential(
+      (0): Conv2d(1024, 1024, kernel_size=(1, 1), stride=(1, 1), bias=False)
+      (1): LayerNorm2d()
     )
   )
 )

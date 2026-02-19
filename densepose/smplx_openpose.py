@@ -8,7 +8,7 @@ from smplx.lbs import vertices2joints
 from densepose.vertex_joint_selector import VertexJointSelector
 from densepose.vertex_ids import vertex_ids as VERTEX_IDS
 
-ROOT = "/mnt/kostas-graid/datasets/boaoshi/BEDLAM/data_processing/"
+ROOT = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/BEDLAM/data_processing/"
 SMPL_MODEL_DIR = ROOT + 'bedlam_data/body_models/SMPL_python_v.1.1.0/smpl/models'
 SMPLX2SMPL = ROOT + 'bedlam_data/utils/smplx2smpl.pkl'
 SMPL2J19 = ROOT + 'bedlam_data/utils/SMPL_to_J19.pkl'
@@ -39,6 +39,7 @@ class SMPLX(_SMPLX):
         smplx_output = super(SMPLX, self).forward(*args, **kwargs)
         smplx_output_vertices, smplx_output_joints = smplx_output.vertices, smplx_output.joints
         if openpose_smplx:
+            self.J_regressor_smplx2smpljoints = self.J_regressor_smplx2smpljoints.to(smplx_output_vertices.device)
             smpl_24_joints = vertices2joints(self.J_regressor_smplx2smpljoints, smplx_output_vertices)
             smpl_output_extra_joints = smplx_output_joints[:,55:76]
             smpl_output_joints = torch.cat([smpl_24_joints, smpl_output_extra_joints], dim=1)

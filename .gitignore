@@ -5,6 +5,7 @@ training/output_vis_smpl
 scripts/annotated_images
 inputs
 .conda
+test_imgs
 
 output_preds
 training/*.pth

@@ -1,15 +1,17 @@
 defaults:
   - default_dataset.yaml
 
-exp_name: exp_04_new_weighted_densepose_loss_point_loss
+exp_name: exp_11_only_variant_with_smplx_no_vertices_loss
 img_size: 518
 num_workers: 8
 seed_value: 42
 accum_steps: 1    # We did not use gradient accumulation in our training, while if you suffer from OOM, you can try to use it.
 patch_size: 14
 val_epoch_freq: 5
-max_img_per_gpu: 3
+max_img_per_gpu: 50
 
+model_folder: "/vast/projects/lingjie6/egocentric-video-model/boaoshi/BEDLAM/data_processing/bedlam_data/body_models/smplx_neutral_head/models_lockedhead/smplx"
+densepose_rgb_path: "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/densepose/smplx_densepose.npz"
 limit_train_batches: 80000
 limit_val_batches: 4000
 
@@ -24,7 +26,7 @@ data:
     max_img_per_gpu: ${max_img_per_gpu}
     shuffle: False
     common_config:
-      img_nums: [3, 3]
+      img_nums: [5, 5]
       img_size: ${img_size}
       patch_size: ${patch_size}
       debug: False
@@ -61,14 +63,15 @@ data:
         #   VIT_FEATURE_PATH: /home/boaoshi/vggt/scripts/vit_feature
         - _target_: data.datasets.bedlam2.BEDLAM2Dataset
           split: train
-          BEDLAM2_DIR: /mnt/kostas-graid/datasets/boaoshi/train_dataset/bedlam2
+          BEDLAM2_DIR: /vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2
+          BEDLAM2_LABEL: /vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2_labels
   val:
     _target_: data.dynamic_dataloader.DynamicTorchDataset
     num_workers: ${num_workers}
     max_img_per_gpu: ${max_img_per_gpu}
     shuffle: False
     common_config:
-      img_nums: [3, 3]
+      img_nums: [5, 5]
       img_size: ${img_size}
       patch_size: ${patch_size}
       debug: False
@@ -103,7 +106,8 @@ data:
         #   VIT_FEATURE_PATH: /home/boaoshi/vggt/scripts/vit_feature
         - _target_: data.datasets.bedlam2.BEDLAM2Dataset
           split: test
-          BEDLAM2_DIR: /mnt/kostas-graid/datasets/boaoshi/train_dataset/bedlam2
+          BEDLAM2_DIR: /vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2
+          BEDLAM2_LABEL: /vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2_labels
 
 logging:
   log_dir: logs
@@ -138,6 +142,11 @@ logging:
         - loss_conf_densepose
         - loss_reg_densepose
         - loss_grad_densepose
+
+        - loss_smplx_param
+        - loss_scale
+        - loss_joints_3d
+        - loss_vertices_3d
     val:
       keys_to_log:
         - loss_objective
@@ -161,6 +170,10 @@ logging:
         - loss_reg_densepose
         - loss_grad_densepose
 
+        - loss_smplx_param
+        - loss_scale
+        - loss_joints_3d
+        - loss_vertices_3d
 
 
 checkpoint:
@@ -168,7 +181,8 @@ checkpoint:
   save_freq: 5
   # resume_checkpoint_path: null
   # dinov2_vitg14_pretrain.pth  dinov2_vitl14_pretrain.pth  vdpm_model.pt
-  resume_checkpoint_path: /home/boaoshi/.cache/torch/hub/checkpoints/vdpm_model.pt
+  resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_07_only_variant_densepose_pretrain/ckpts/checkpoint_20.pt
+  # resume_checkpoint_path: /vast/home/b/boaoshi/.cache/torch/hub/checkpoints/vdpm_model.pt
   # resume_checkpoint_path: /home/boaoshi/vggt/training/logs/exp006/ckpts/checkpoint_100.pt
   # resume_checkpoint_path: /home/boaoshi/vggt/training/logs/exp002/ckpts/checkpoint_100.pt
   strict: False
@@ -184,14 +198,16 @@ loss:
     weight: 1.0
     gradient_loss_fn: "normal" 
     valid_range: 0.98
-  dynamic:
-    weight: 1.0
-    gradient_loss_fn: "normal" 
-    valid_range: 0.98
+  # dynamic:
+  #   weight: 1.0
+  #   gradient_loss_fn: "normal" 
+  #   valid_range: 0.98
   densepose:
     weight: 1.0
-    gradient_loss_fn: "none" 
+    gradient_loss_fn: "none"
     valid_range: 0.98
+  smplx:
+    weight: 5.0
   track: null
 
 
@@ -206,9 +222,9 @@ optim:
     weight_decay: 0.05
 
   frozen_module_names:
-      # - "*aggregator*"  # example, freeze the aggregator
-      # - "*camera_head*"
-      # - "*point_head*"
+      - "*aggregator*"  # example, freeze the aggregator
+      - "*camera_head*"
+      - "*point_head*"
       # - "*depth_head*"
 
   amp:
@@ -235,6 +251,19 @@ optim:
       - module_name: ["densepose"]
         max_norm: 1.0   # feel free to reduce this if you see instabilities
         norm_type: 2
+      - module_name: ["prompt"]
+        max_norm: 1.0
+        norm_type: 2
+      - module_name: ["smpl"]
+        max_norm: 3.0
+        norm_type: 2
+      # - module_name: ["cond"]
+      #   max_norm: 1.0
+      #   norm_type: 2
+
+      # - module_name: ["twoway"]
+      #   max_norm: 1.0
+      #   norm_type: 2
   options:
     lr:
       # - scheduler:
@@ -275,8 +304,42 @@ model:
   cfg:
     name: dpm-video
     pretrained: ~/.cache/torch/hub/checkpoints/vdpm_model.pt
+    # pretrained: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_08_only_variant_densepose_pretrain/ckpts/checkpoint_10.pt
+    # pretrained: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_07_only_variant_densepose_pretrain/ckpts/checkpoint_20.pt
     decoder_depth: 4
     enable_densepose: True
+    enable_smplx: True
+    enable_invariant_pointmap: False
+
+    smplx_cfg:
+      BACKBONE: 'dinov2_vitl14'
+      IMG_SIZE: 518
+      PATCH_SIZE: 14
+      EMBED_DIM: 1024
+      MLP_DIM: 1024
+      DECODER_DEPTH: 5
+      REGRESSOR_DEPTH: 2
+      TRANSFORMER: 'twoway'
+      PROMPT_TYPE: 'prompt'
+      TRANSL: 'root'
+      MASK_PROMPT: True
+      INVERSE_DEPTH: True
+      enable_phmr_encoder: True
+      PHMR_PRETRAINED_CKPT_PATH: "/vast/projects/lingjie6/egocentric-video-model/boaoshi/baseline/PromptHMR/data/pretrain/phmr/checkpoint.ckpt"
+    
+    vggt_cond_cfg:
+      name: "ModulatedMultiViewCond"
+      channels: 1024
+      ctx_channels: 2048
+      num_heads: 16
+      mlp_ratio: 4
+      attn_mode: full
+      use_checkpoint: False
+      use_rope: False
+      share_mod: False
+      qk_rms_norm: True
+      qk_rms_norm_cross: False
+      use_fp16: True
 
 
 distributed:

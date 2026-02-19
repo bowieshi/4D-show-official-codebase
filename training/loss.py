@@ -11,7 +11,8 @@ from dataclasses import dataclass
 from vggt.utils.pose_enc import extri_intri_to_pose_encoding
 from train_utils.general import check_and_fix_inf_nan
 from math import ceil, floor
-
+from densepose.transform_utils import axis_angle_to_rotation_6d_torch, rot6d_to_axis_angle_torch
+from densepose.smplx_utils import get_smplx_joints, smplx_params_from184_to145, smplx_params_from145_to184
 import open3d as o3d
 def save_pcl(path, pcl):
 
@@ -30,16 +31,17 @@ class MultitaskLoss(torch.nn.Module):
     - Point loss
     - Tracking loss (not cleaned yet, dirty code is at the bottom of this file)
     """
-    def __init__(self, camera=None, point=None, dynamic=None, densepose=None, track=None, **kwargs):
+    def __init__(self, camera=None, point=None, dynamic=None, densepose=None, smplx=None, track=None, **kwargs):
         super().__init__()
         # Loss configuration dictionaries for each task
         self.camera = camera
         self.point = point
         self.dynamic = dynamic
         self.densepose = densepose
+        self.smplx = smplx
         self.track = track
 
-    def forward(self, predictions, batch) -> torch.Tensor:
+    def forward(self, predictions, batch, smplx_models=None) -> torch.Tensor:
         """
         Compute the total multi-task loss.
         
@@ -57,23 +59,19 @@ class MultitaskLoss(torch.nn.Module):
         pose_enc_list = predictions["pose_enc_list"]  # pose encoding of the last iteration
         pointmaps_variant = predictions["pointmaps_variant"]
         pointmaps_variant_conf = predictions["pointmaps_variant_conf"]
-        pointmaps_invariant = predictions["pointmaps_invariant"]
-        pointmaps_invariant_conf = predictions["pointmaps_invariant_conf"]
+        
+        if "pointmaps_invariant" in predictions:
+            pointmaps_invariant = predictions["pointmaps_invariant"]
+            pointmaps_invariant_conf = predictions["pointmaps_invariant_conf"]
         # pose_enc_list:  4 torch.Size([B, S, 9])
         # pointmaps_variant:  torch.Size([B, S, 518, 518, 3])
         # pointmaps_variant_conf:  torch.Size([B, S, 518, 518])
         # pointmaps_invariant:  S torch.Size([B, S, 518, 518, 3])
         # pointmaps_invariant_conf:  S torch.Size([B, S, 518, 518])
 
-        # print("pose_enc_list: ", len(pose_enc_list), pose_enc_list[0].shape)
-        # print("pointmaps_variant: ", pointmaps_variant.shape)
-        # print("pointmaps_variant_conf: ", pointmaps_variant_conf.shape)
-        # print("pointmaps_invariant: ", len(pointmaps_invariant), pointmaps_invariant[0].shape)
-        # print("pointmaps_invariant_conf: ", len(pointmaps_invariant_conf), pointmaps_invariant_conf[0].shape)
-
         # Camera pose loss - if pose encodings are predicted
         camera_loss_dict = compute_camera_loss(predictions, batch, **self.camera)
-        camera_loss = camera_loss_dict["loss_camera"] * self.camera["weight"]   
+        camera_loss = camera_loss_dict["loss_camera"] * self.camera["weight"]
         total_loss = total_loss + camera_loss
         loss_dict.update(camera_loss_dict)
         
@@ -84,21 +82,37 @@ class MultitaskLoss(torch.nn.Module):
         total_loss = total_loss + point_loss
         loss_dict.update(point_loss_dict)
 
-        # # Dynamic 3D point reconstruction loss - if dynamic world points are predicted
-        # dynamic_point_loss_dict = compute_point_dynamic_loss(predictions, batch, **self.dynamic)
-        # dynamic_point_loss = (dynamic_point_loss_dict["loss_conf_point_invariant"] +
-        #                         dynamic_point_loss_dict["loss_reg_point_invariant"] +
-        #                         dynamic_point_loss_dict["loss_grad_point_invariant"])
-        # dynamic_point_loss = dynamic_point_loss * self.dynamic["weight"]
-        # total_loss = total_loss + dynamic_point_loss
-        # loss_dict.update(dynamic_point_loss_dict)
+        if "pointmaps_invariant" in predictions:
+            # Dynamic 3D point reconstruction loss - if dynamic world points are predicted
+            dynamic_point_loss_dict = compute_point_dynamic_loss(predictions, batch, **self.dynamic)
+            dynamic_point_loss = (dynamic_point_loss_dict["loss_conf_point_invariant"] +
+                                    dynamic_point_loss_dict["loss_reg_point_invariant"] +
+                                    dynamic_point_loss_dict["loss_grad_point_invariant"])
+            dynamic_point_loss = dynamic_point_loss * self.dynamic["weight"]
+            total_loss = total_loss + dynamic_point_loss
+            loss_dict.update(dynamic_point_loss_dict)
 
-        if "densepose_maps_list" in predictions:
-            densepose_loss_dict = compute_densepose_loss_new(predictions, batch, **self.densepose)
+        if "densepose_maps_variant_list" in predictions:
+            densepose_loss_dict = compute_densepose_loss_variant(predictions, batch, **self.densepose)
             densepose_loss = densepose_loss_dict["loss_conf_densepose"] + densepose_loss_dict["loss_reg_densepose"] + densepose_loss_dict["loss_grad_densepose"]
             densepose_loss = densepose_loss * self.densepose["weight"]
             total_loss = total_loss + densepose_loss
             loss_dict.update(densepose_loss_dict)
+        
+        if "densepose_maps_invariant_list" in predictions:
+            densepose_loss_dict = compute_densepose_loss_invariant(predictions, batch, **self.densepose)
+            densepose_loss = 0.1 * densepose_loss_dict["loss_conf_densepose"] + densepose_loss_dict["loss_reg_densepose"] + densepose_loss_dict["loss_grad_densepose"]
+            densepose_loss = densepose_loss * self.densepose["weight"]
+            total_loss = total_loss + densepose_loss
+            loss_dict.update(densepose_loss_dict)
+        
+        if "smplx_params" in predictions:
+            smplx_loss_dict = compute_smplx_loss(predictions, batch, smplx_models=smplx_models, **self.smplx)
+            smplx_loss = 5 * smplx_loss_dict["loss_smplx_param"] + 0.1 * smplx_loss_dict["loss_scale"] + 0.5 * smplx_loss_dict["loss_joints_3d"]
+            # + 0.1 * smplx_loss_dict["loss_vertices_3d"]
+            smplx_loss = smplx_loss * self.smplx["weight"]
+            total_loss = total_loss + smplx_loss
+            loss_dict.update(smplx_loss_dict)
 
 
         loss_dict["objective"] = total_loss
@@ -128,62 +142,128 @@ class MultitaskLoss(torch.nn.Module):
         #     exit()
         return loss_dict
 
-def compute_densepose_loss(predictions, batch, gamma=1.0, alpha=0.2, gradient_loss_fn = None, valid_range=-1, **kwargs):
-    """
-    Compute depth loss.
+def compute_smplx_loss(predictions, batch, smplx_models=None, gamma=1.0, alpha=0.2, **kwargs):
     
-    Args:
-        predictions: Dict containing 'depth' and 'depth_conf'
-        batch: Dict containing ground truth 'depths' and 'point_masks'
-        gamma: Weight for confidence loss
-        alpha: Weight for confidence regularization
-        gradient_loss_fn: Type of gradient loss to apply
-        valid_range: Quantile range for outlier filtering
-    """
-    pred_densepose_maps_list = predictions['densepose_maps_list']
-    pred_densepose_maps_conf_list = predictions['densepose_maps_conf_list']
+    # scale loss
+    pred_scale = predictions["scale"].mean(1)  # (N, S, 1)
+    gt_scale = batch["scale"]
+    loss_scale = F.l1_loss(torch.log(pred_scale), torch.log(gt_scale), reduction="none")
 
-    gt_densepose = batch['densepose']
-    gt_densepose = check_and_fix_inf_nan(gt_densepose, "gt_densepose")  # (B, S, H, W, 3)
-    gt_densepose_mask = torch.ones_like(batch['human_mask'])   # 3D points derived from depth map, so we use the same mask
+    pred_smplx_params_145 = predictions["smplx_params"]  # (N, S, 145)
+    gt_smplx_params = batch["smplx_params_world_list"]
+    
+    sampled_idx_list = predictions["sampled_idx_list"]
+    gt_smplx_params_sampled = []
+    for i in range(len(gt_smplx_params)):
+        gt_smplx_params_sampled.append(gt_smplx_params[i][sampled_idx_list[i]])
+    gt_smplx_params_sampled = torch.stack(gt_smplx_params_sampled, dim=0)  # (N, S, D)
 
-    if gt_densepose_mask.sum() < 100:
-        # If there are less than 100 valid points, skip this batch
-        dummy_loss = (0.0 * pred_densepose_maps_list[0]).mean()
-        loss_dict = {f"loss_conf_densepose": dummy_loss,
-                    f"loss_reg_densepose": dummy_loss,
-                    f"loss_grad_densepose": dummy_loss,}
-        return loss_dict
+    B, S, D = gt_smplx_params_sampled.shape # (N, S, 184)
+    gt_smplx_params_184 = gt_smplx_params_sampled.reshape(-1, D)
+    gt_smplx_params_145 = smplx_params_from184_to145(gt_smplx_params_184).reshape(B, S, -1) # (N, S, 145)
+    
+    # 1. Simple loss: MSE
+    loss_smplx_param = F.mse_loss(pred_smplx_params_145, gt_smplx_params_145, reduction="none")
 
-    # NOTE: we put conf inside regression_loss so that we can also apply conf loss to the gradient loss in a multi-scale manner
-    # this is hacky, but very easier to implement
-    loss_conf_list = []
-    loss_grad_list = []
-    loss_reg_list = []
-    for i in range(len(pred_densepose_maps_list)):
-        # print("pred_densepose_maps_list[i]: ", pred_densepose_maps_list[i].shape)
-        # print("gt_densepose: ", gt_densepose.shape)
-        # print("gt_densepose_mask: ", gt_densepose_mask.shape)
-        # print("pred_densepose_maps_conf_list[i]: ", pred_densepose_maps_conf_list[i].shape)
-        # pred_densepose_maps_list[i]:  torch.Size([5, 4, 518, 518, 1])                                                                                     
-        # gt_densepose:  torch.Size([5, 4, 518, 518, 3, 1])                                                                                                 
-        # gt_densepose_mask:  torch.Size([5, 4, 518, 518])                                                                                                  
-        # pred_densepose_maps_conf_list[i]:  torch.Size([5, 4, 518, 518])
-        loss_conf, loss_grad, loss_reg = regression_loss(pred_densepose_maps_list[i], gt_densepose, gt_densepose_mask, conf=pred_densepose_maps_conf_list[i],
-                                             gradient_loss_fn=gradient_loss_fn, gamma=gamma, alpha=alpha, valid_range=valid_range)
-        loss_conf_list.append(loss_conf)
-        loss_grad_list.append(loss_grad)
-        loss_reg_list.append(loss_reg)
+    # 2. 3D global joints loss, vertices loss
+    pred_smplx_params_184 = smplx_params_from145_to184(pred_smplx_params_145.reshape(-1, 145)) # (N*S, 184)
+    pred_joints_3d, pred_vertices_3d = get_smplx_joints(pred_smplx_params_184, "neutral", smplx_models)
+    gt_joints_3d, gt_vertices_3d = get_smplx_joints(gt_smplx_params_184, "neutral", smplx_models)
+    loss_joints_3d = F.mse_loss(pred_joints_3d, gt_joints_3d, reduction="mean")
+    loss_vertices_3d = F.mse_loss(pred_vertices_3d, gt_vertices_3d, reduction="mean")
 
     loss_dict = {
-        f"loss_conf_densepose": torch.stack(loss_conf_list).mean(),
-        f"loss_reg_densepose": torch.stack(loss_reg_list).mean(),    
-        f"loss_grad_densepose": torch.stack(loss_grad_list).mean(),
+        f"loss_smplx_param": loss_smplx_param.mean(),
+        f"loss_scale": loss_scale.mean(),
+        f"loss_joints_3d": loss_joints_3d.mean(),
+        f"loss_vertices_3d": loss_vertices_3d.mean(),
     }
 
     return loss_dict
 
-def compute_densepose_loss_new(
+
+def compute_densepose_loss_variant(
+    predictions, batch, gamma=0.005, alpha=2, gradient_loss_fn = None, min_human_pixels=100, eps=1e-6, **kwargs
+):
+    """
+    DensePose loss with:
+    - RGB regression on human region
+    - Zero-enforcement on non-human region
+    - Confidence supervision (human=1, bg=0)
+    - Adaptive human-region reweighting
+    """
+
+    pred_dp = predictions["densepose_maps_variant_list"]          # [..., 3]
+    pred_conf = predictions["densepose_maps_conf_variant_list"]   # [..., 1] or [...]
+
+    gt_dp = batch["densepose"]                                 # [..., 3]
+    gt_dp = check_and_fix_inf_nan(gt_dp, "gt_densepose")  # (B, S, H, W, 3)
+
+    human_mask = batch["full_masks"] # (B, S, H, W)
+
+    loss_reg_list = []
+    loss_conf_list = []
+    loss_grad_list = []
+
+    B, S, H, W, C = gt_dp.shape
+    for b in range(B):
+        mask = human_mask[b]
+        num_human = mask.sum()
+
+        if num_human < min_human_pixels:
+            dummy = (0.0 * pred_dp[b]).mean()
+            loss_reg_list.append(dummy)
+            loss_conf_list.append(dummy)
+            loss_grad_list.append(dummy)
+            continue
+            
+        total_pixels = mask.numel()
+        human_weight = (total_pixels / (num_human + eps)).clamp(min=0.5, max=10).detach()
+
+        # gt_dp[b]:  torch.Size([3, 518, 518, 3])
+        # mask:  torch.Size([3, 518, 518])
+        # pred_dp[b]:  torch.Size([3, 518, 518, 3])
+        # pred_conf[b]:  torch.Size([3, 518, 518])
+        # pred_conf:  torch.Size([1, 3, 518, 518])
+        # target_conf:  torch.Size([3, 518, 518]) 
+        # 1. DensePose RGB regression (human)
+        mask_rgb = mask.unsqueeze(-1)
+        loss_reg_human = ((pred_dp[b] - gt_dp[b]) ** 2 * mask_rgb).sum() / (mask_rgb.sum() + eps)
+        # 2. Background DensePose regularization → zero
+        loss_reg_bg = ((pred_dp[b] - gt_dp[b]) ** 2 * (~mask_rgb)).sum() / ((~mask_rgb).sum() + eps)
+
+        loss_reg = human_weight * loss_reg_human + alpha * loss_reg_bg
+        # 3. Confidence loss
+        target_conf = mask.int()
+        loss_conf_human = ((pred_conf - target_conf) ** 2 * mask).sum() / (mask.sum() + eps)
+        loss_conf_bg = ((pred_conf - target_conf) ** 2 * (~mask)).sum() / ((~mask).sum() + eps)
+        loss_conf = human_weight * loss_conf_human + alpha * loss_conf_bg
+        # 4. Optional gradient loss (human only)
+        if "gradient" in gradient_loss_fn:
+            # Surface normal-based gradient loss
+            loss_grad = gradient_loss_multi_scale_wrapper(
+                pred_dp[b].reshape(S, H, W, C),
+                gt_dp[b].reshape(S, H, W, C),
+                mask.reshape(S, H, W),
+                gradient_loss_fn=gradient_loss,
+                scales=3,
+                conf=pred_conf[b].reshape(S, H, W),
+            )
+        else:
+            loss_grad = pred_dp[b].new_tensor(0.0)
+        
+        loss_reg_list.append(loss_reg)
+        loss_conf_list.append(loss_conf)
+        loss_grad_list.append(human_weight * loss_grad)
+        
+
+    return {
+        "loss_reg_densepose": torch.stack(loss_reg_list).mean(),
+        "loss_conf_densepose": gamma * torch.stack(loss_conf_list).mean(),
+        "loss_grad_densepose": torch.stack(loss_grad_list).mean(),
+    }
+
+def compute_densepose_loss_invariant(
     predictions, batch, gamma=0.1, alpha=2, gradient_loss_fn = None, min_human_pixels=100, eps=1e-6, **kwargs
 ):
     """
@@ -200,7 +280,7 @@ def compute_densepose_loss_new(
     gt_dp = batch["densepose"]                                 # [..., 3]
     gt_dp = check_and_fix_inf_nan(gt_dp, "gt_densepose")  # (B, S, H, W, 3)
 
-    human_mask = batch["human_mask"] # (B, S, H, W)
+    human_mask = batch["full_masks"] # (B, S, H, W)
 
     loss_reg_list = []
     loss_conf_list = []
@@ -246,13 +326,13 @@ def compute_densepose_loss_new(
             loss_conf = human_weight * loss_conf_human + alpha * loss_conf_bg
             loss_conf_each_batch.append(loss_conf)
             # 4. Optional gradient loss (human only)
-            if "normal" in gradient_loss_fn:
+            if "gradient" in gradient_loss_fn:
                 # Surface normal-based gradient loss
                 loss_grad = gradient_loss_multi_scale_wrapper(
                     pred_dp[b].reshape(S, H, W, C),
                     gt_dp[b].reshape(S, H, W, C),
                     mask.reshape(S, H, W),
-                    gradient_loss_fn=normal_loss,
+                    gradient_loss_fn=gradient_loss,
                     scales=3,
                     conf=pred_conf[b].reshape(S, H, W),
                 )
@@ -432,7 +512,7 @@ def compute_point_loss(predictions, batch, gamma=1.0, alpha=0.2, gradient_loss_f
     # Compute confidence-weighted regression loss with optional gradient loss
     loss_conf, loss_grad, loss_reg = regression_loss(pred_points, gt_points, gt_points_mask, conf=pred_points_conf,
                                              gradient_loss_fn=gradient_loss_fn, gamma=gamma, alpha=alpha, valid_range=valid_range)
-    
+    loss_grad = loss_grad * 0.0
     loss_dict = {
         f"loss_conf_point_variant": loss_conf,
         f"loss_reg_point_variant": loss_reg,
@@ -442,7 +522,7 @@ def compute_point_loss(predictions, batch, gamma=1.0, alpha=0.2, gradient_loss_f
     return loss_dict
 
 
-def compute_point_dynamic_loss(predictions, batch, gamma=1.0, alpha=0.2, gradient_loss_fn = None, valid_range=-1, **kwargs):
+def compute_point_dynamic_loss(predictions, batch, gamma=1.0, alpha=0.2, gradient_loss_fn = None, valid_range=-1, min_pixels=100, eps=1e-6, **kwargs):
     """
     Compute point loss.
     
@@ -461,30 +541,64 @@ def compute_point_dynamic_loss(predictions, batch, gamma=1.0, alpha=0.2, gradien
     pred_points_conf = torch.stack(pred_points_conf, dim=1)  # (B, S, S, H, W)
 
     gt_points = batch['track_p3d'] # (B, S, S, H, W, 3)
-    gt_points_mask = batch['ambiguous_mask'] # (B, S, H, W)
+    static_mask = batch['static_mask'] # (B, S, H, W)
+    dynamic_mask = batch['dynamic_mask'] # (B, S, H, W)
+    static_mask = static_mask.unsqueeze(2).expand(-1, -1, pred_points.shape[2], -1, -1)  # (B, S, H, W)
+    dynamic_mask = dynamic_mask.unsqueeze(2).expand(-1, -1, pred_points.shape[2], -1, -1)  # (B, S, H, W)
     # gt_points_mask:  10 torch.Size([4, 518, 518])
-    gt_points_mask = gt_points_mask.unsqueeze(2).expand(-1, -1, pred_points.shape[2], -1, -1)  # (B, S, H, W)
 
     B, S, _, H, W, _ = pred_points.shape
-    pred_points = pred_points.reshape(B, S*S, H, W, 3)
-    pred_points_conf = pred_points_conf.reshape(B, S*S, H, W)
-    gt_points = gt_points.reshape(B, S*S, H, W, 3)
-    gt_points_mask = gt_points_mask.reshape(B, S*S, H, W)
-    
-    gt_points = check_and_fix_inf_nan(gt_points, "gt_points")
-    
-    if gt_points_mask.sum() < 100:
-        # If there are less than 100 valid points, skip this batch
-        dummy_loss = (0.0 * pred_points).mean()
-        loss_dict = {f"loss_conf_point_invariant": dummy_loss,
-                    f"loss_reg_point_invariant": dummy_loss,
-                    f"loss_grad_point_invariant": dummy_loss}
-        return loss_dict
-    
-    # Compute confidence-weighted regression loss with optional gradient loss
 
-    loss_conf, loss_grad, loss_reg = regression_loss(pred_points, gt_points, gt_points_mask, conf=pred_points_conf,
-                                            gradient_loss_fn=gradient_loss_fn, gamma=gamma, alpha=alpha, valid_range=valid_range)
+    loss_reg_list = []
+    loss_conf_list = []
+    loss_grad_list = []
+    
+    for b in range(B):
+        gt_points_b = gt_points[b]
+        static_mask_b = static_mask[b]
+        dynamic_mask_b = dynamic_mask[b]
+        pred_points_b = pred_points[b]
+        pred_points_conf_b = pred_points_conf[b]
+
+        # gt_points_b:  torch.Size([3, 3, 518, 518, 3])                                                                                                     
+        # mask_b:  torch.Size([3, 3, 518, 518])                                                                                                             
+        # pred_points_b:  torch.Size([3, 3, 518, 518, 3])                                                                                                   
+        # pred_points_conf_b:  torch.Size([3, 3, 518, 518])
+        
+        num_dynamic_pixels = dynamic_mask_b.sum()
+        
+        if num_dynamic_pixels < min_pixels or static_mask_b.sum() < min_pixels:
+            dummy = (0.0 * pred_points[b][0]).mean()
+            loss_reg_list.append(dummy)
+            loss_conf_list.append(dummy)
+            loss_grad_list.append(dummy)
+            continue
+        
+        # total_pixels = dynamic_mask_b.numel()
+        # dynamic_weight = (total_pixels / (num_dynamic_pixels + eps)).clamp(min=0.5, max=10).detach()
+        
+        loss_reg_dynamic = (torch.norm((pred_points_b - gt_points_b)) * dynamic_mask_b.unsqueeze(-1)) / (dynamic_mask_b.sum() + eps)
+        loss_reg_static = (torch.norm((pred_points_b - gt_points_b)) * static_mask_b.unsqueeze(-1)) / ((static_mask_b).sum() + eps)
+        loss_reg_dynamic = check_and_fix_inf_nan(loss_reg_dynamic, "loss_reg_dynamic")
+        loss_reg_static = check_and_fix_inf_nan(loss_reg_static, "loss_reg_static")
+        
+        loss_reg = loss_reg_dynamic.mean() + loss_reg_static.mean()
+        
+        loss_conf_dynamic = gamma * ((torch.norm((pred_points_b - gt_points_b)) * pred_points_conf_b) - alpha * torch.log(pred_points_conf_b))[dynamic_mask_b] / (dynamic_mask_b.sum() + eps)
+        loss_conf_static = gamma * ((torch.norm((pred_points_b - gt_points_b)) * pred_points_conf_b) - alpha * torch.log(pred_points_conf_b))[static_mask_b] / (static_mask_b.sum() + eps)
+        loss_conf_dynamic = check_and_fix_inf_nan(loss_conf_dynamic, "loss_conf_dynamic")
+        loss_conf_static = check_and_fix_inf_nan(loss_conf_static, "loss_conf_static")
+        # print(f"device {pred_points.device}, loss_conf_dynamic: {loss_conf_dynamic.mean().item()}, loss_conf_static: {loss_conf_static.mean().item()}")
+        loss_conf = loss_conf_dynamic.mean() + loss_conf_static.mean()
+        
+        loss_reg_list.append(loss_reg)
+        loss_conf_list.append(loss_conf)
+        # loss_grad_list.append(torch.stack(loss_grad_each_batch).mean())
+
+    loss_reg = torch.stack(loss_reg_list).mean()
+    loss_conf = torch.stack(loss_conf_list).mean()
+    # loss_grad = torch.stack(loss_grad_list).mean()
+    loss_grad = pred_points[0].mean() * 0.0
 
     loss_dict = {
         f"loss_conf_point_invariant": loss_conf,
@@ -521,8 +635,8 @@ def regression_loss(pred, gt, mask, conf=None, gradient_loss_fn=None, gamma=1.0,
     bb, ss, hh, ww, nc = pred.shape
 
     # Compute L2 distance between predicted and ground truth points
-    # loss_reg = torch.norm(gt[mask] - pred[mask], dim=-1)
-    loss_reg = ((gt[mask] - pred[mask]) ** 2).mean(dim=-1)
+    loss_reg = torch.norm(gt[mask] - pred[mask], dim=-1)
+    # loss_reg = ((gt[mask] - pred[mask]) ** 2).mean(dim=-1)
     loss_reg = check_and_fix_inf_nan(loss_reg, "loss_reg")
 
     # Confidence-weighted loss: gamma * loss * conf - alpha * log(conf)
@@ -604,8 +718,8 @@ def regression_loss(pred, gt, mask, conf=None, gradient_loss_fn=None, gamma=1.0,
     else:
         loss_reg = (0.0 * pred).mean()
 
-    loss_conf = (0.0 * pred).mean()
-    loss_grad = (0.0 * pred).mean()
+    # loss_conf = (0.0 * pred).mean()
+    # loss_grad = (0.0 * pred).mean()
 
     return loss_conf, loss_grad, loss_reg
 

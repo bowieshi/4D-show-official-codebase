@@ -176,6 +176,7 @@ def render_densepose(
     N_h = sum(human_cnt)
     smplx_params_list_compact = torch.concat(smplx_params_list, dim=0) # (N_h, S, 184)
     extrinsics_expand = torch.concat([extrinsics[i].unsqueeze(0).expand(human_cnt[i], *extrinsics.shape[1:]) for i in range(len(human_cnt))], dim=0)
+    extrinsics_first_expand = torch.concat([extrinsics[i, 0].unsqueeze(0).unsqueeze(0).expand(human_cnt[i], S, *extrinsics.shape[2:]) for i in range(len(human_cnt))], dim=0)
     # extrinsics_expand: (N_h, S, 3 ,4)
     intrinsics_expand = torch.concat([intrinsics[i].unsqueeze(0).expand(human_cnt[i], *intrinsics.shape[1:]) for i in range(len(human_cnt))], dim=0)
     # intrinsics_expand: (N_h, S, 3 ,4)
@@ -189,6 +190,7 @@ def render_densepose(
     
     smplx_params_list_compact = torch.as_tensor(smplx_params_list_compact, dtype=torch.float32, device=device).contiguous()
     extrinsics_expand = torch.as_tensor(extrinsics_expand, dtype=torch.float32, device=device).contiguous()
+    extrinsics_first_expand = torch.as_tensor(extrinsics_first_expand, dtype=torch.float32, device=device).contiguous()
     intrinsics_expand = torch.as_tensor(intrinsics_expand, dtype=torch.float32, device=device).contiguous()
 
     poses, transl, betas = (
@@ -214,6 +216,9 @@ def render_densepose(
     extrinsics_expand = torch.cat([extrinsics_expand, bottom], dim=2)   # (B, S, 4, 4)
     verts_c_homo = (extrinsics_expand.reshape(-1, 4, 4).unsqueeze(1) @ verts_w_homo.unsqueeze(-1)).squeeze(-1)
     verts_c = verts_c_homo[:, :, :3]
+    extrinsics_first_expand = torch.cat([extrinsics_first_expand, bottom], dim=2)   # (B, S, 4, 4)
+    verts_track_homo = (extrinsics_first_expand.reshape(-1, 4, 4).unsqueeze(1) @ verts_w_homo.unsqueeze(-1)).squeeze(-1)
+    verts_track = verts_track_homo[:, :, :3]
     
     # from densepose.smplx_utils import render_mesh_open3d
     # rgb, depth = render_mesh_open3d(
@@ -260,150 +265,104 @@ def render_densepose(
     N_h = B // S
     Nv = verts_c.shape[1]
     verts_c = verts_c.reshape(N_h, S, Nv, 3)
+    verts_track = verts_track.reshape(N_h, S, Nv, 3)
     # verts_c: ([40, 10475, 3])
     # front_fid:  torch.Size([40, 518, 518])
     # front_bary:  torch.Size([40, 518, 518, 3])
 
     # (M, 3) -> (1, M, 3) for broadcast
-    faces_exp = faces[None]
+    # faces_exp = faces[None]
 
-    front_fid = front_fid.reshape(N_h, S, R, R)
-    front_bary = front_bary.reshape(N_h, S, R, R, 3)
+    # front_fid = front_fid.reshape(N_h, S, R, R)
+    # front_bary = front_bary.reshape(N_h, S, R, R, 3)
 
-    track_p3d_list = []
-    track_mask_list = []
-    for h_id in range(N_h):
-        for src in range(S):
-            # (B, R*R)
-            fid = front_fid[h_id][src].reshape(-1)
-            bary = front_bary[h_id][src].reshape(-1, 3)
-            verts = verts_c[h_id]
-            # mask for hit
-            mask = fid >= 0
-            # torch.set_printoptions(
-            #     threshold=float('inf'),   # show all elements
-            #     linewidth=2000,           # avoid wrapping
-            # )
-            # print("fid: ", fid)
-            # print("mask: ", mask)
+    # track_p3d_list = []
+    # track_mask_list = []
+    # for h_id in range(N_h):
+    #     for src in range(S):
+    #         # (B, R*R)
+    #         fid = front_fid[h_id][src].reshape(-1)
+    #         bary = front_bary[h_id][src].reshape(-1, 3)
+    #         verts = verts_track[h_id]
+    #         # mask for hit
+    #         mask = (fid >= 0)
+    #         # & (human_mask_list_compact[h_id][src].reshape(-1).bool())
 
-            # (B, R*R, 3) gather vertices
-            v0 = verts[:, faces_exp[0, fid, 0], :]   # (B, R*R, 3)
-            v1 = verts[:, faces_exp[0, fid, 1], :]
-            v2 = verts[:, faces_exp[0, fid, 2], :]
+    #         # (B, R*R, 3) gather vertices
+    #         v0 = verts[:, faces_exp[0, fid, 0], :]   # (B, R*R, 3)
+    #         v1 = verts[:, faces_exp[0, fid, 1], :]
+    #         v2 = verts[:, faces_exp[0, fid, 2], :]
 
-            # barycentric
-            p3d = (bary[..., 0:1] * v0 + bary[..., 1:2] * v1 + bary[..., 2:3] * v2)
+    #         # barycentric
+    #         p3d = (bary[..., 0:1] * v0 + bary[..., 1:2] * v1 + bary[..., 2:3] * v2)
 
-            # fill non-hit with NaN
-            p3d[:, ~mask] = 0.0
-            # reshape to (B, R, R, 3)
-            p3d = p3d.reshape(S, R, R, 3)
-            mask = mask.reshape(R, R)
+    #         # fill non-hit with NaN
+    #         p3d[:, ~mask] = 0.0
+    #         # reshape to (B, R, R, 3)
+    #         p3d = p3d.reshape(S, R, R, 3)
+    #         mask = mask.reshape(R, R)
 
-            # print("mask: ", mask.shape)
-            # os.makedirs("output/track_mask", exist_ok=True)
-            # ok = cv2.imwrite(f"output/track_mask/track_mask_new_{src}.png", mask.cpu().numpy().astype(np.uint8)*255)
-            # print("ok: ", ok)
-            
-            track_p3d_list.append(p3d)
-            track_mask_list.append(mask)
+    #         track_p3d_list.append(p3d)
+    #         track_mask_list.append(mask)
         
-    track_p3d_list = torch.stack(track_p3d_list, dim=0)
-    track_p3d_list = track_p3d_list.reshape(N_h, S, S, R, R, 3)
-    track_mask_list = torch.stack(track_mask_list, dim=0)
-    track_mask_list = track_mask_list.reshape(N_h, S, R, R)
+    # track_p3d_list = torch.stack(track_p3d_list, dim=0)
+    # track_p3d_list = track_p3d_list.reshape(N_h, S, S, R, R, 3)
+    # # track_p3d_list = track_p3d_list.permute(0, 2, 1, 3, 4, 5).contiguous()
+    # track_mask_list = torch.stack(track_mask_list, dim=0)
+    # track_mask_list = track_mask_list.reshape(N_h, S, R, R)
 
-    # os.makedirs("output/front_c_debug", exist_ok=True)
-    # os.makedirs("output/human_mask_list", exist_ok=True)
-    # print("human_mask_list_compact: ", human_mask_list_compact.shape)
-    # human_mask_list_compact_new = human_mask_list_compact.reshape(-1, 518, 518)
-    # for i in range(front_c.shape[0]):
-    #     cv2.imwrite(f"output/front_c_debug/front_c_{i}.png", front_c[i].cpu().numpy().astype(np.uint8))
-    #     cv2.imwrite(f"output/human_mask_list/human_mask_list_{i}.png", (human_mask_list_compact_new[i].cpu().numpy().astype(np.uint8))*255)
     front_c = front_c.reshape(N_h, S, R, R, 3)
-
     # front_c:  torch.Size([40, 518, 518, 3])
 
     L = 0
     densepose_per_img = []
     track_p3d_per_img = []
-    human_mask_per_img = []
-    ambiguous_mask_per_img = []
+    dynamic_mask_per_img = []
     for batch_id, each in enumerate(human_cnt):
         R = L + each
         densepose_merged = torch.zeros_like(front_c[0])
-        track_p3d_merged = torch.zeros_like(track_p3d_list[0])
-        human_mask_merged = torch.zeros_like(human_mask_list_compact[0], dtype=bool)
-        ambiguous_mask_merged = torch.zeros_like(track_mask_list[0], dtype=bool)
+        # track_p3d_merged = torch.zeros_like(track_p3d_list[0])
+        # dynamic_mask_merged = torch.zeros_like(track_mask_list[0], dtype=bool)
         for i in range(L, R):
             densepose = front_c[i]
-            track_p3d = track_p3d_list[i]
-            track_mask = track_mask_list[i]
-            img_mask = human_mask_list_compact[i].bool()
-            valid_mask = track_mask & img_mask
-            # densepose:  torch.Size([4, 518, 518, 3])                                                                                                                                                                 
-            # track_p3d:  torch.Size([4, 4, 518, 518, 3])                                                                                                                                                              
-            # track_mask:  torch.Size([4, 518, 518])                                                                                                                                                                   
-            # img_mask:  torch.Size([4, 518, 518])                                                                                                                                                                     
-            # valid_mask:  torch.Size([4, 518, 518])
-            densepose[~valid_mask] = 0
-            track_p3d = track_p3d.permute(0, 2, 3, 4, 1)
-            track_p3d[~valid_mask] = 0
-            track_p3d = track_p3d.permute(0, 4, 1, 2, 3)
+            # track_p3d = track_p3d_list[i]
+            # human_mask = human_mask_list_compact[i].bool()
+            # # densepose:  torch.Size([4, 518, 518, 3])                                                                                                                                                                 
+            # # track_p3d:  torch.Size([4, 4, 518, 518, 3])                                                                                                                                                              
+            # # track_mask:  torch.Size([4, 518, 518])                                                                                                                                                                    
+            # # human_mask:  torch.Size([4, 518, 518])
+            # densepose[~human_mask] = 0
+            # # track_p3d = track_p3d.permute(0, 2, 3, 4, 1)
+            # # track_p3d = track_p3d.permute(0, 4, 1, 2, 3)
 
             densepose_merged += densepose
-            track_p3d_merged += track_p3d
-            human_mask_merged = human_mask_merged | img_mask
-            ambiguous_mask_merged = ambiguous_mask_merged | ((~track_mask) & img_mask)
+            # track_p3d_merged += track_p3d
+            # dynamic_mask_merged |= track_mask_list[i] & human_mask
         
         densepose_per_img.append(densepose_merged)
-        track_p3d_per_img.append(track_p3d_merged)
-        human_mask_per_img.append(human_mask_merged)
-        ambiguous_mask_per_img.append(ambiguous_mask_merged)
+        # track_p3d_per_img.append(track_p3d_merged)
+        # dynamic_mask_per_img.append(dynamic_mask_merged)
         
         L += each
 
     densepose_per_img = torch.stack(densepose_per_img, dim=0)
-    track_p3d_per_img = torch.stack(track_p3d_per_img, dim=0)
-    human_mask_per_img = torch.stack(human_mask_per_img, dim=0)
-    ambiguous_mask_per_img = torch.stack(ambiguous_mask_per_img, dim=0)
-    # print("densepose_per_img shape: ", densepose_per_img.shape)
-    # print("track_p3d_per_img shape: ", track_p3d_per_img.shape)
-    # print("ambiguous_mask_per_img shape: ", ambiguous_mask_per_img.shape)
+    # track_p3d_per_img = torch.stack(track_p3d_per_img, dim=0)
+    # dynamic_mask_per_img = torch.stack(dynamic_mask_per_img, dim=0)
+
     # densepose_per_img shape:  torch.Size([10, 4, 518, 518, 3])
     # track_p3d_per_img shape:  torch.Size([10, 4, 4, 518, 518, 3])
     # ambiguous_mask_per_img shape:  torch.Size([10, 4, 518, 518])
-    # remove old output folders
-    # os.makedirs("output", exist_ok=True)
-    # os.makedirs("output/images_output", exist_ok=True)
-    # os.makedirs("output/densepose_output", exist_ok=True)
-    # # os.makedirs("output/track_p3d_output", exist_ok=True)
-    # os.makedirs("output/ambiguous_mask_output", exist_ok=True)
-    # for batch_id, each in enumerate(human_cnt):
-    #     for i in range(S):
-    #         densepose = densepose_per_img[batch_id][i].cpu().numpy().astype(np.uint8)
-    #         print("densepose_per_img[batch_id][i]: ", densepose.max(), densepose.min())
-    #         cv2.imwrite(
-    #             f"output/densepose_output/densepose_{i}.png", densepose
-    #         )
-    #         # np.save(
-    #         #     f"output/track_p3d_output/track_p3d_{i}.npy", track_p3d_per_img[batch_id][i].cpu().numpy()
-    #         # )
-    #         cv2.imwrite(
-    #             f"output/ambiguous_mask_output/ambiguous_mask_{i}.png", (ambiguous_mask_per_img[batch_id][i].cpu().numpy() * 255).astype(np.uint8)
-    #         )
+
     smplx_params_list = [each.to("cpu") for each in smplx_params_list]
     human_mask_list = [each.to("cpu") for each in human_mask_list]
     extrinsics = extrinsics.to("cpu")
     intrinsics = intrinsics.to("cpu")
     densepose_per_img = densepose_per_img.to("cpu")
-    track_p3d_per_img = track_p3d_per_img.to("cpu")
-    human_mask_per_img = human_mask_per_img.to("cpu")
-    ambiguous_mask_per_img = ambiguous_mask_per_img.to("cpu")
+    # track_p3d_per_img = track_p3d_per_img.to("cpu")
+    # dynamic_mask_per_img = dynamic_mask_per_img.to("cpu")
     
-
-    return densepose_per_img, track_p3d_per_img, human_mask_per_img, ambiguous_mask_per_img
+    return densepose_per_img, None, None
+    # return densepose_per_img, track_p3d_per_img, dynamic_mask_per_img
 
 
 if __name__ == "__main__":
