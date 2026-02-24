@@ -35,12 +35,21 @@ class ImageEncoder(nn.Module):
 
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # x = self.backbone(x)
+        # b, s, d = x.shape
+        # h = w = np.sqrt(s).astype(int)
+        # x = einops.rearrange(x, 'b (h w) c -> b c h w', h=h, w=w).contiguous()
+        # x = self.neck(x)
+        # return x
+        B, C, H_img, W_img = x.shape
         x = self.backbone(x)
-        b, s, d = x.shape
-        h = w = np.sqrt(s).astype(int)
+        patch_size = 14  # your patch size
+        h = H_img // patch_size
+        w = W_img // patch_size
         x = einops.rearrange(x, 'b (h w) c -> b c h w', h=h, w=w).contiguous()
         x = self.neck(x)
         return x
+
     
     def get_backbone(self, backbone:str):
         # To allow for: DINOV2, SAM, RADIO, etc

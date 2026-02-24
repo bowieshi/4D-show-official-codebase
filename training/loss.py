@@ -8,11 +8,11 @@ import torch
 import torch.nn.functional as F
 
 from dataclasses import dataclass
-from vggt.utils.pose_enc import extri_intri_to_pose_encoding
+from vggt.utils.pose_enc import extri_intri_to_pose_encoding, pose_encoding_to_extri_intri
 from train_utils.general import check_and_fix_inf_nan
 from math import ceil, floor
 from densepose.transform_utils import axis_angle_to_rotation_6d_torch, rot6d_to_axis_angle_torch
-from densepose.smplx_utils import get_smplx_joints, smplx_params_from184_to145, smplx_params_from145_to184
+from densepose.smplx_utils import get_smplx_joints, smplx_params_from184_to145, smplx_params_from145_to184, project_points
 import open3d as o3d
 def save_pcl(path, pcl):
 
@@ -108,8 +108,13 @@ class MultitaskLoss(torch.nn.Module):
         
         if "smplx_params" in predictions:
             smplx_loss_dict = compute_smplx_loss(predictions, batch, smplx_models=smplx_models, **self.smplx)
-            smplx_loss = 5 * smplx_loss_dict["loss_smplx_param"] + 0.1 * smplx_loss_dict["loss_scale"] + 0.5 * smplx_loss_dict["loss_joints_3d"]
-            # + 0.1 * smplx_loss_dict["loss_vertices_3d"]
+            smplx_loss = (50 * smplx_loss_dict["loss_joints_2d"] + 
+                          5 * smplx_loss_dict["loss_joints_3d"] + 
+                          1 * smplx_loss_dict["loss_smplx_param"] + 
+                          1 * smplx_loss_dict["loss_vertices_3d"] +
+                          10 * smplx_loss_dict["loss_smplx_transl"] + 
+                          10 * smplx_loss_dict["loss_scale"]
+                          )
             smplx_loss = smplx_loss * self.smplx["weight"]
             total_loss = total_loss + smplx_loss
             loss_dict.update(smplx_loss_dict)
@@ -142,12 +147,30 @@ class MultitaskLoss(torch.nn.Module):
         #     exit()
         return loss_dict
 
-def compute_smplx_loss(predictions, batch, smplx_models=None, gamma=1.0, alpha=0.2, **kwargs):
+def compute_smplx_loss(predictions, batch, smplx_models=None, gamma=1.0, alpha=0.2, eps=1e-6, **kwargs):
     
     # scale loss
-    pred_scale = predictions["scale"].mean(1)  # (N, S, 1)
-    gt_scale = batch["scale"]
-    loss_scale = F.l1_loss(torch.log(pred_scale), torch.log(gt_scale), reduction="none")
+    pred_scale_all = predictions["scale"]
+    pred_scale = pred_scale_all.mean(dim=1)
+    gt_scale = batch["scale"].unsqueeze(-1)
+    loss_scale_supervised = F.l1_loss(
+        torch.log(pred_scale.clamp_min(eps)),
+        torch.log(gt_scale.clamp_min(eps)),
+    )
+    mean_scale_per_batch = pred_scale_all.mean(dim=1, keepdim=True)  # (B,1,1)
+    loss_scale_consistency = F.l1_loss(
+        pred_scale_all,
+        mean_scale_per_batch.expand_as(pred_scale_all),
+    )
+    loss_scale = loss_scale_supervised + 0.2 * loss_scale_consistency
+
+
+    # # predictions["scale"]:  torch.Size([10, 5, 1])
+    # # batch['scale']:  torch.Size([10])
+    # pred_scale = predictions["scale"].mean(1)  # (B, S, 1)
+    # gt_scale = batch["scale"]
+    # # plus a regularization term to make scale the same among sequences in the same batch, to avoid scale drifting issue where the scale can be very different among sequences in the same batch, which can cause instability in training. This is because the scale is only weakly supervised by the camera loss, and without regularization, it can drift to very large or small values for some sequences, which can cause the camera loss to explode and make training unstable. By adding a regularization term that encourages the predicted scales to be similar among sequences in the same batch, we can mitigate this issue and stabilize training.
+    # loss_scale = F.l1_loss(torch.log(pred_scale), torch.log(gt_scale), reduction="none") + F.l1_loss(predictions["scale"], predictions["scale"].mean(dim=1, keepdim=True), reduction="none")
 
     pred_smplx_params_145 = predictions["smplx_params"]  # (N, S, 145)
     gt_smplx_params = batch["smplx_params_world_list"]
@@ -163,20 +186,45 @@ def compute_smplx_loss(predictions, batch, smplx_models=None, gamma=1.0, alpha=0
     gt_smplx_params_145 = smplx_params_from184_to145(gt_smplx_params_184).reshape(B, S, -1) # (N, S, 145)
     
     # 1. Simple loss: MSE
-    loss_smplx_param = F.mse_loss(pred_smplx_params_145, gt_smplx_params_145, reduction="none")
+    loss_smplx_param = F.l1_loss(pred_smplx_params_145, gt_smplx_params_145, reduction="none")
+    loss_smplx_transl = F.l1_loss(pred_smplx_params_145[..., 132:135], gt_smplx_params_145[..., 132:135], reduction="none")
 
     # 2. 3D global joints loss, vertices loss
     pred_smplx_params_184 = smplx_params_from145_to184(pred_smplx_params_145.reshape(-1, 145)) # (N*S, 184)
     pred_joints_3d, pred_vertices_3d = get_smplx_joints(pred_smplx_params_184, "neutral", smplx_models)
     gt_joints_3d, gt_vertices_3d = get_smplx_joints(gt_smplx_params_184, "neutral", smplx_models)
-    loss_joints_3d = F.mse_loss(pred_joints_3d, gt_joints_3d, reduction="mean")
-    loss_vertices_3d = F.mse_loss(pred_vertices_3d, gt_vertices_3d, reduction="mean")
+    loss_joints_3d = F.l1_loss(pred_joints_3d, gt_joints_3d, reduction="mean")
+    loss_vertices_3d = F.l1_loss(pred_vertices_3d, gt_vertices_3d, reduction="mean")
+
+    # 3. 2D joints loss (not implemented yet, need to project 3D joints to 2D using camera parameters)
+    pred_pose_encodings = predictions["pose_enc_list"]
+    n_stages = len(pred_pose_encodings)
+    gt_extrinsics, gt_intrinsics = batch['extrinsics'], batch['intrinsics']
+    image_hw = batch['images'].shape[-2:]
+
+    pred_extrinsics, pred_intrinsics = pose_encoding_to_extri_intri(pred_pose_encodings[-1], image_size_hw=image_hw, pose_encoding_type="absT_quaR_FoV", build_intrinsics=True)
+    # pred_extrinsics:  torch.Size([10, 5, 3, 4])                                                                                                                     
+    # pred_scale:  torch.Size([10, 1])
+    pred_extrinsics = pred_extrinsics.detach().clone() # avoid gradient flowing into camera loss when computing joints 2D loss
+    pred_extrinsics[:, :, :3, 3] *= pred_scale.unsqueeze(-1)  # Apply scale to translation component
+    pred_joints_3d = pred_joints_3d.reshape(B, S, -1, 3)
+    gt_joints_3d = gt_joints_3d.reshape(B, S, -1, 3)
+    # pred_joints_2d = project_points(pred_joints_3d, pred_extrinsics, pred_intrinsics)
+    pred_joints_2d = project_points(pred_joints_3d, gt_extrinsics, gt_intrinsics)
+    pred_joints_2d_normalized = 2.0 * pred_joints_2d / torch.tensor(image_hw, device=pred_joints_2d.device) - 1.0
+    gt_joints_2d = project_points(gt_joints_3d, gt_extrinsics, gt_intrinsics)
+    gt_joints_2d_normalized = 2.0 * gt_joints_2d / torch.tensor(image_hw, device=pred_joints_2d.device) - 1.0
+
+    loss_joints_2d = F.l1_loss(pred_joints_2d_normalized, gt_joints_2d_normalized, reduction="none")
+    loss_joints_2d = check_and_fix_inf_nan(loss_joints_2d, "loss_joints_2d")
 
     loss_dict = {
         f"loss_smplx_param": loss_smplx_param.mean(),
         f"loss_scale": loss_scale.mean(),
         f"loss_joints_3d": loss_joints_3d.mean(),
         f"loss_vertices_3d": loss_vertices_3d.mean(),
+        f"loss_joints_2d": loss_joints_2d.mean(),
+        f"loss_smplx_transl": loss_smplx_transl.mean(),
     }
 
     return loss_dict

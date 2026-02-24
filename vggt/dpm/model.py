@@ -8,7 +8,7 @@ from vggt.layers.rope import PositionGetter
 from .aggregator import Aggregator
 from .decoder import Decoder
 from ..phmr.prompt_encoder import PromptEncoder
-from ..phmr.smpl_decoder import SMPLDecoder
+from ..phmr.smpl_decoder_phmr import SMPLDecoder
 from ..phmr.twoway_transformer import TwoWayTransformer
 from ..phmr.image_encoder import ImageEncoder
 from trellis.models.sparse_structure_flow import ModulatedMultiViewCond
@@ -187,8 +187,7 @@ class VDPM(nn.Module):
 
             smplx_params_list = []
             sampled_masks_list, sampled_idx_list = self.sample_humans(batch)
-            _, dense_embeddings = self.prompt_encoder(masks=sampled_masks_list)
-
+            sparse_prompt_embeddings, dense_prompt_embeddings = self.prompt_encoder(masks=sampled_masks_list)
             # global_token = self.multi_view_cond_encoder(aggregated_tokens_list, dense_embeddings)
             # dense_embeddings [B, S, dim, patch_H, patch_W]
             # dense_embeddings:  torch.Size([36, 1024, 37, 37])                                                                                                                                       
@@ -199,8 +198,16 @@ class VDPM(nn.Module):
             # dense_embeddings = dense_embeddings.reshape(-1, dim, patch_H, patch_W)
             # self.position_getter = PositionGetter()
             # pos = self.position_getter(B * S, patch_H, patch_W, device=dense_embeddings.device)
-            img_pe = self.prompt_encoder.get_dense_pe()
-            smplx_params, scale = self.smpl_head(aggregated_tokens_list, img_pe, dense_embeddings, image_embeddings)
+            img_pe = self.prompt_encoder.get_dense_pe(size=dense_embeddings.shape[-2:])
+            cam_intrinsic = batch["cam_intrinsic"].reshape(B*S, 3, 3)
+            smplx_params, scale = self.smpl_head(
+                cam_intrinsic, 
+                aggregated_tokens_list, 
+                image_embeddings, 
+                img_pe, 
+                sparse_prompt_embeddings, 
+                dense_prompt_embeddings
+            )
             smplx_params = smplx_params.reshape(B, S, -1)
             scale = scale.reshape(B, S, -1)
             predictions["smplx_params"] = smplx_params
@@ -253,6 +260,57 @@ class VDPM(nn.Module):
         
         return predictions
 
+    def inference(
+        self,
+        batch
+    ):
+        images = batch["images"]
+        # images: [10, 4, 3, 518, 518]
+        
+        aggregated_tokens_list, patch_start_idx = self.aggregator(images)
+        B, S = images.shape[:2]
+
+        predictions = dict()
+
+        pointmaps_variant, pointmaps_variant_conf = self.point_head(
+            aggregated_tokens_list, images, patch_start_idx
+        )
+        predictions["pointmaps_variant"] = pointmaps_variant
+        predictions["pointmaps_variant_conf"] = pointmaps_variant_conf
+        
+        if self.cfg.enable_densepose:
+            dp_map, dp_map_conf = self.densepose_head(
+                aggregated_tokens_list, images, patch_start_idx
+            )
+            predictions["densepose_maps_variant_list"] = dp_map
+            predictions["densepose_maps_conf_variant_list"] = dp_map_conf
+
+        if self.cfg.enable_smplx:
+            images = batch["images"]
+            B, S, C, H, W= images.shape
+            images = images.reshape(-1, C, H, W)
+            if self.cfg.smplx_cfg.enable_phmr_encoder:
+                image_embeddings = self.image_encoder(images) # torch.Size([B*S, 2048, 37, 37])
+            else:
+                image_embeddings = None
+
+            smplx_params_list = []
+            sampled_masks_list = batch["human_mask_list"]
+            _, dense_embeddings = self.prompt_encoder(masks=sampled_masks_list)
+            img_pe = self.prompt_encoder.get_dense_pe(size=dense_embeddings.shape[-2:])
+            smplx_params, scale = self.smpl_head(aggregated_tokens_list, img_pe, dense_embeddings, image_embeddings)
+            smplx_params = smplx_params.reshape(B, S, -1)
+            scale = scale.reshape(B, S, -1)
+
+            predictions["smplx_params"] = smplx_params
+            predictions["scale"] = scale
+
+        pose_enc_list = self.camera_head(aggregated_tokens_list)
+        predictions["pose_enc"] = pose_enc_list[-1]  # pose encoding of the last iteration
+        predictions["pose_enc_list"] = pose_enc_list
+        
+        return predictions
+
     def load_state_dict(self, ckpt, is_VGGT_static=False, **kw):
 
         if self.enable_smplx:
@@ -262,7 +320,7 @@ class VDPM(nn.Module):
             ckpt_phmr = weight['state_dict']
             # model = model.load_state_dict(weight['state_dict'], strict=False)
             ckpt = ckpt | ckpt_phmr
-        exclude = ["depth_head", "track_head", "smpl_decoder", "prompt_encoder"]
+        exclude = ["depth_head", "track_head", "smpl_decoder"]
         # don't load these VGGT heads as not needed
         ckpt = {k:v for k, v in ckpt.items() if k.split('.')[0] not in exclude}
         model = super().load_state_dict(ckpt, **kw)

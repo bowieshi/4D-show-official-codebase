@@ -405,9 +405,13 @@ VDPM(
   (prompt_encoder): PromptEncoder(
     (pe_layer): PositionEmbeddingRandom()
     (mask_downscaling): Sequential(
-      (0): Conv2d(1, 16, kernel_size=(14, 14), stride=(14, 14))
-      (1): GELU(approximate='none')
-      (2): Conv2d(16, 1024, kernel_size=(1, 1), stride=(1, 1))
+      (0): Conv2d(1, 4, kernel_size=(2, 2), stride=(2, 2))
+      (1): LayerNorm2d()
+      (2): GELU(approximate='none')
+      (3): Conv2d(4, 16, kernel_size=(2, 2), stride=(2, 2))
+      (4): LayerNorm2d()
+      (5): GELU(approximate='none')
+      (6): Conv2d(16, 1024, kernel_size=(1, 1), stride=(1, 1))
     )
     (no_mask_embed): Embedding(1, 1024)
   )

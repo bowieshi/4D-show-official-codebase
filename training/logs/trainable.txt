@@ -60,11 +60,6 @@ densepose_head.scratch.output_conv2.0.weight                 (32, 128, 3, 3)    
 densepose_head.scratch.output_conv2.0.bias                   (32,)                32
 densepose_head.scratch.output_conv2.2.weight                 (4, 32, 1, 1)        128
 densepose_head.scratch.output_conv2.2.bias                   (4,)                 4
-prompt_encoder.mask_downscaling.0.weight                     (16, 1, 14, 14)      3136
-prompt_encoder.mask_downscaling.0.bias                       (16,)                16
-prompt_encoder.mask_downscaling.2.weight                     (1024, 16, 1, 1)     16384
-prompt_encoder.mask_downscaling.2.bias                       (1024,)              1024
-prompt_encoder.no_mask_embed.weight                          (1, 1024)            1024
 smpl_head.transformer.layers.0.self_attn.q_proj.weight       (512, 1024)          524288
 smpl_head.transformer.layers.0.self_attn.q_proj.bias         (512,)               512
 smpl_head.transformer.layers.0.self_attn.k_proj.weight       (512, 1024)          524288

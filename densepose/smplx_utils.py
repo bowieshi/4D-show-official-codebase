@@ -338,15 +338,31 @@ def visualize_full(image, verts, faces, focal_length):
 
 def visualize_smplx_overlay(smplx_params, images, intrinsic, smplx_models):
     verts, faces = get_smplx_mesh(smplx_params.unsqueeze(0), "neutral", smplx_models)
-    # set color to white
-    # print("verts: ", type(verts))
-    # print("verts: ", verts.shape)
-    # print("faces: ", type(faces))
-    # print("intrinsic: ", type(intrinsic))
-    # print("images: ", type(images))
     verts_np = verts.squeeze(0).detach().float().cpu().numpy().astype(np.float64)
     color_np = np.ones_like(verts_np)
     smplx_image = render_mesh_open3d(verts_np, faces, color_np, np.eye(4), intrinsic, images.shape[:2])
     # overlay smplx_image on top of original image
     overlay = cv2.addWeighted(images, 0.5, smplx_image, 0.5, 0)
     return overlay
+
+def project_points(points_3d, extrinsics, intrinsics):
+    """
+    Args:
+        points_3d: (..., N, 3)      3D points in world coordinates
+        extrinsics: (..., 3, 4)     [R | t] world -> camera
+        intrinsics: (..., 3, 3)     camera intrinsics
+
+    Returns:
+        points_2d: (..., N, 2)      projected pixel coordinates
+    """
+    # points_3d:  torch.Size([50, 10475, 3])
+    # extrinsics:  torch.Size([10, 5, 3, 4])
+    # intrinsics:  torch.Size([10, 5, 3, 3])
+
+    ones = torch.ones_like(points_3d[..., :1])
+    points_h = torch.cat([points_3d, ones], dim=-1)  # (..., N, 4)
+
+    cam_points = torch.einsum('...ij,...nj->...ni', extrinsics, points_h)
+    pixels_h = torch.einsum('...ij,...nj->...ni', intrinsics, cam_points)
+
+    return pixels_h[..., :2] / pixels_h[..., 2:3]

@@ -1340,6 +1340,17 @@ camera_head.pose_branch.fc1.weight                           (1024, 2048)       
 camera_head.pose_branch.fc1.bias                             (1024,)              1024
 camera_head.pose_branch.fc2.weight                           (9, 1024)            9216
 camera_head.pose_branch.fc2.bias                             (9,)                 9
+prompt_encoder.mask_downscaling.0.weight                     (4, 1, 2, 2)         16
+prompt_encoder.mask_downscaling.0.bias                       (4,)                 4
+prompt_encoder.mask_downscaling.1.weight                     (4,)                 4
+prompt_encoder.mask_downscaling.1.bias                       (4,)                 4
+prompt_encoder.mask_downscaling.3.weight                     (16, 4, 2, 2)        256
+prompt_encoder.mask_downscaling.3.bias                       (16,)                16
+prompt_encoder.mask_downscaling.4.weight                     (16,)                16
+prompt_encoder.mask_downscaling.4.bias                       (16,)                16
+prompt_encoder.mask_downscaling.6.weight                     (1024, 16, 1, 1)     16384
+prompt_encoder.mask_downscaling.6.bias                       (1024,)              1024
+prompt_encoder.no_mask_embed.weight                          (1, 1024)            1024
 image_encoder.backbone.encoder.cls_token                     (1, 1, 1024)         1024
 image_encoder.backbone.encoder.pos_embed                     (1, 1370, 1024)      1402880
 image_encoder.backbone.encoder.mask_token                    (1, 1024)            1024

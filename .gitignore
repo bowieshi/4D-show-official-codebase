@@ -3,6 +3,8 @@
 *.tar.zst
 training/output_vis_smpl
 scripts/annotated_images
+inference_results_video/
+*.tar.gz
 inputs
 .conda
 test_imgs

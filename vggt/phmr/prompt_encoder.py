@@ -62,20 +62,24 @@ class PromptEncoder(nn.Module):
         # For Mask prompt
         if mask_prompt:
             mask_in_chans = 16  # same as in SAM
-            # self.mask_downscaling = nn.Sequential(
-            #     nn.Conv2d(1, mask_in_chans // 4, kernel_size=2, stride=2),
-            #     LayerNorm2d(mask_in_chans // 4),
-            #     nn.GELU(),
-            #     nn.Conv2d(mask_in_chans // 4, mask_in_chans, kernel_size=2, stride=2),
-            #     LayerNorm2d(mask_in_chans),
-            #     nn.GELU(),
-            #     nn.Conv2d(mask_in_chans, embed_dim, kernel_size=1),
-            # )
+            
+            self.mask_input_size = (4 * image_embedding_size[0], 4 * image_embedding_size[1])
             self.mask_downscaling = nn.Sequential(
-                nn.Conv2d(1, mask_in_chans, kernel_size=14, stride=14),  # (B, mask_in_chans, 37, 37)
+                nn.Conv2d(1, mask_in_chans // 4, kernel_size=2, stride=2),
+                LayerNorm2d(mask_in_chans // 4),
                 nn.GELU(),
-                nn.Conv2d(mask_in_chans, embed_dim, kernel_size=1),            # (B, dim, 37, 37)
+                nn.Conv2d(mask_in_chans // 4, mask_in_chans, kernel_size=2, stride=2),
+                LayerNorm2d(mask_in_chans),
+                nn.GELU(),
+                nn.Conv2d(mask_in_chans, embed_dim, kernel_size=1),
             )
+
+            # self.mask_downscaling = nn.Sequential(
+            #     nn.Conv2d(1, mask_in_chans, kernel_size=14, stride=14),  # (B, mask_in_chans, 37, 37)
+            #     nn.GELU(),
+            #     nn.Conv2d(mask_in_chans, embed_dim, kernel_size=1),            # (B, dim, 37, 37)
+            # )
+
             self.no_mask_embed = nn.Embedding(1, embed_dim)
             self.use_mask_prompt = True
         else:
@@ -83,7 +87,7 @@ class PromptEncoder(nn.Module):
 
         
 
-    def get_dense_pe(self) -> torch.Tensor:
+    def get_dense_pe(self, size: Tuple[int, int]) -> torch.Tensor:
         """
         Returns the positional encoding used to encode point prompts,
         applied to a dense set of points the shape of the image encoding.
@@ -92,7 +96,7 @@ class PromptEncoder(nn.Module):
           torch.Tensor: Positional encoding with shape
             1x(embed_dim)x(embedding_h)x(embedding_w)
         """
-        return self.pe_layer(self.image_embedding_size).unsqueeze(0)
+        return self.pe_layer(size).unsqueeze(0)
 
 
     def _embed_boxes(self, boxes: torch.Tensor) -> torch.Tensor:
@@ -143,6 +147,9 @@ class PromptEncoder(nn.Module):
     def _embed_masks(self, masks: torch.Tensor) -> torch.Tensor:
         """Embeds mask inputs."""
         masks = masks.to(self._get_device())
+        # interpolate masks to the same size as self.mask_input_size
+        masks = F.interpolate(masks, size=self.mask_input_size, mode='nearest')
+
         conf = (masks.sum(dim=[-1,-2], keepdim=True) > 1e-3).float()
         # torch.Size([36, 1, 518, 518])
         mask_embedding = self.mask_downscaling(masks)
@@ -160,7 +167,7 @@ class PromptEncoder(nn.Module):
         masks: Optional[torch.Tensor], # [B, S, H, W]
         boxes: Optional[torch.Tensor]=None,
         text: Optional[list]=None,
-        kpts: Optional[torch.Tensor]=None,
+        kpts: Optional[torch.Tensor]=None
     ) -> torch.Tensor:
         """
         Embeds different types of prompts, returning both sparse and dense
@@ -202,7 +209,8 @@ class PromptEncoder(nn.Module):
         #     text_embeddings = torch.zeros((bs, 1, self.embed_dim), device=self._get_device())
         #     text_embeddings += self.not_embeddings.weight
         #     sparse_embeddings = torch.cat([sparse_embeddings, text_embeddings], dim=1)
-
+        
+        patch_size = 14
         # MASK Prompt:
         if masks is not None and self.use_mask_prompt:
             dense_embeddings = self._embed_masks(masks)
@@ -210,9 +218,14 @@ class PromptEncoder(nn.Module):
             dense_embeddings = self.no_mask_embed.weight.reshape(1, -1, 1, 1).expand(
                 bs, -1, self.image_embedding_size[0], self.image_embedding_size[1]
             )
+            # dense_embeddings = self.no_mask_embed.weight.reshape(1, -1, 1, 1).expand(
+            #     bs, -1, H // patch_size, W // patch_size
+            # )
         else:
             dense_embeddings = None
-
+        # return sparse_embeddings, dense_embeddings.reshape(B, S, self.embed_dim, H // patch_size, W // patch_size)
+        # densepose:  torch.Size([50, 1024, 37, 37])
+        # image embedding size:  (37, 37)
         return sparse_embeddings, dense_embeddings.reshape(B, S, self.embed_dim, self.image_embedding_size[0], self.image_embedding_size[1])
     
 

@@ -1,7 +1,7 @@
 defaults:
   - default_dataset.yaml
 
-exp_name: exp_11_only_variant_with_smplx_no_vertices_loss
+exp_name: exp_17_only_smplx_decoder_fintune_full_smplx_loss_loss_2d_joints_with_gt_camera
 img_size: 518
 num_workers: 8
 seed_value: 42
@@ -147,6 +147,8 @@ logging:
         - loss_scale
         - loss_joints_3d
         - loss_vertices_3d
+        - loss_joints_2d
+        - loss_smplx_transl
     val:
       keys_to_log:
         - loss_objective
@@ -174,14 +176,17 @@ logging:
         - loss_scale
         - loss_joints_3d
         - loss_vertices_3d
+        - loss_joints_2d
+        - loss_smplx_transl
 
 
 checkpoint:
   save_dir: logs/${exp_name}/ckpts
-  save_freq: 5
+  save_freq: 10
   # resume_checkpoint_path: null
   # dinov2_vitg14_pretrain.pth  dinov2_vitl14_pretrain.pth  vdpm_model.pt
-  resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_07_only_variant_densepose_pretrain/ckpts/checkpoint_20.pt
+  # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_07_only_variant_densepose_pretrain/ckpts/checkpoint_20.pt
+  resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_12_only_variant_with_smplx_no_vertices_loss_plus_2d_loss/ckpts/checkpoint_105.pt
   # resume_checkpoint_path: /vast/home/b/boaoshi/.cache/torch/hub/checkpoints/vdpm_model.pt
   # resume_checkpoint_path: /home/boaoshi/vggt/training/logs/exp006/ckpts/checkpoint_100.pt
   # resume_checkpoint_path: /home/boaoshi/vggt/training/logs/exp002/ckpts/checkpoint_100.pt
@@ -207,7 +212,7 @@ loss:
     gradient_loss_fn: "none"
     valid_range: 0.98
   smplx:
-    weight: 5.0
+    weight: 1.0
   track: null
 
 
@@ -226,6 +231,8 @@ optim:
       - "*camera_head*"
       - "*point_head*"
       # - "*depth_head*"
+      - "*image_encoder*"
+      - "*prompt_encoder*"
 
   amp:
     enabled: True
@@ -255,7 +262,7 @@ optim:
         max_norm: 1.0
         norm_type: 2
       - module_name: ["smpl"]
-        max_norm: 3.0
+        max_norm: 1.0
         norm_type: 2
       # - module_name: ["cond"]
       #   max_norm: 1.0
