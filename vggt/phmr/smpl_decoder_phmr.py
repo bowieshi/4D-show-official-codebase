@@ -11,9 +11,9 @@ from torch.nn import functional as F
 from typing import List, Tuple, Type
 
 from .common import LayerNorm2d
-from prompt_hmr.smpl_family import SMPLX
+# from prompt_hmr.smpl_family import SMPLX
 
-SMPLX_MODEL_DIR = 'data/body_models/smplx/models/smplx'
+# SMPLX_MODEL_DIR = 'data/body_models/smplx/models/smplx'
 
 class SMPLDecoder(nn.Module):
     def __init__(
@@ -41,7 +41,9 @@ class SMPLDecoder(nn.Module):
         self.transformer_dim = transformer_dim
         self.transformer = transformer
         self.smpl_token = nn.Embedding(2, transformer_dim) # smpl_loc
-        
+
+        # self.intermediate_layer_idx = [23, 17, 11, 4]
+        # self.adaptor = nn.Linear(transformer_dim * 2, transformer_dim)
         self.pose_head = MLP(transformer_dim, smpl_head_hidden_dim, 22*6, smpl_head_depth)
         self.shape_head = MLP(transformer_dim, smpl_head_hidden_dim, 10, smpl_head_depth)
         self.transl_head = MLP(transformer_dim, smpl_head_hidden_dim, 2, smpl_head_depth)
@@ -53,7 +55,7 @@ class SMPLDecoder(nn.Module):
     def forward(
         self,
         cam_int: torch.Tensor,
-        aggregated_tokens_list: torch.Tensor,
+        geometry_embeddings_list: torch.Tensor,
         image_embeddings: torch.Tensor,
         image_pe: torch.Tensor,
         sparse_prompt_embeddings: torch.Tensor,
@@ -63,23 +65,35 @@ class SMPLDecoder(nn.Module):
         """
         Predict masks given image and prompt embeddings.
         """
-        B, S, dim, patch_H, patch_W = dense_prompt_embeddings.shape
+
+        # cam_int:  torch.Size([20, 3, 3])
+        # aggregated_tokens_list:  24 torch.Size([4, 5, 1375, 2048])
+        # image_embeddings:  torch.Size([20, 1024, 37, 37])
+        # image_pe:  torch.Size([1, 1024, 37, 37])
+        # sparse_prompt_embeddings:  torch.Size([20, 0, 1024])
+        # dense_prompt_embeddings:  torch.Size([4, 5, 1024, 37, 37])
+
         # Concatenate output tokens
         output_tokens = self.smpl_token.weight
-        output_tokens = output_tokens.unsqueeze(0).expand(B * S, -1, -1)
+        output_tokens = output_tokens.unsqueeze(0).expand(sparse_prompt_embeddings.size(0), -1, -1)
         tokens = torch.cat((output_tokens, sparse_prompt_embeddings), dim=1)
 
+        # src = image_embeddings.reshape(B * S, dim, patch_H, patch_W)
         # Expand per-image data in batch direction to be per-mask
-        src = torch.repeat_interleave(image_embeddings, tokens.shape[0], dim=0)
+        # src = torch.repeat_interleave(image_embeddings, tokens.shape[0], dim=0)
+        src = image_embeddings
         pos_src = torch.repeat_interleave(image_pe, tokens.shape[0], dim=0)
 
         if dense_prompt_embeddings is not None:
             src = src + dense_prompt_embeddings
+        # src:  torch.Size([50, 1024, 64, 64])
+        if geometry_embeddings_list is not None:
+            for i in range(len(geometry_embeddings_list)):
+                geometry_embeddings_list[i] = geometry_embeddings_list[i].permute(0, 3, 1, 2) + dense_prompt_embeddings
 
         # Run the transformer
-        hs, src = self.transformer(src, pos_src, tokens, crossperson=crossperson)
-        smpl_token, loc_token = hs[:,:2,:].permute(1,0,2)
-        features = hs[:,:2,:]
+        hs, src = self.transformer(src, geometry_embeddings_list, pos_src, tokens, crossperson=crossperson)
+        smpl_token, loc_token = hs[:, :2, :].permute(1, 0, 2)
 
         # Predictions
         pose = self.pose_head(smpl_token) + self.init_pose
@@ -87,7 +101,7 @@ class SMPLDecoder(nn.Module):
         depth_c = self.depth_head(loc_token) + self.init_depth
         transl_c = self.transl_head(loc_token) + self.init_transl
         scale = self.scale_head(loc_token) + self.init_scale
-        
+
         transl = self.decode_transl(cam_int, transl_c, depth_c)
         
         smplx_params = torch.cat([pose, transl, shape], dim=-1)
@@ -96,7 +110,7 @@ class SMPLDecoder(nn.Module):
     
 
     def decode_transl(self, cam_int, transl, depth):
-        focal = cam_int.squeeze()[0,0]
+        focal = cam_int[:, 0, 0]
         px, py = transl.unbind(-1)
         pz = depth.unbind(-1)[0]
 
@@ -121,11 +135,13 @@ class SMPLDecoder(nn.Module):
         init_betas = torch.zeros([1,10])
         init_pose = torch.cat([torch.tensor([[1.,0,0,0,-1,0]]),
                                torch.tensor([[1.,0,0,0,1,0]]).tile(21)], dim=1)
+        init_scale = torch.tensor([[1.0]])
 
         self.register_buffer('init_pose', init_pose)
         self.register_buffer('init_betas', init_betas)
         self.register_buffer('init_transl', init_transl)
         self.register_buffer('init_depth', init_depth)
+        self.register_buffer('init_scale', init_scale)
 
         nn.init.xavier_uniform_(self.pose_head.layers[-1].weight, gain=0.01)
         nn.init.xavier_uniform_(self.shape_head.layers[-1].weight, gain=0.01)

@@ -68,6 +68,7 @@ from densepose.run import render_densepose
 
 from densepose.smplx_openpose import SMPLX as SMPLX
 from vggt.dpm.model import VDPM
+from vggt.models.vggt import VGGT
 from render_pyrd import Renderer
 
 from densepose.smplx_utils import visualize_smplx_overlay, visualize_full, get_smplx_mesh, smplx_params_from145_to184
@@ -548,7 +549,7 @@ class Trainer:
         
         if self.rank == 0:
             wandb.init(
-                project="VDPM-HMR-B200",
+                project="VGGT-HMR-B200",
                 name=self.exp_name, 
                 resume=False
             )
@@ -776,7 +777,7 @@ class Trainer:
             self.train_epoch(dataloader)
             
             # Save checkpoint after each training epoch
-            if self.epoch % 5 == 0 and self.epoch > 0:
+            if self.epoch % self.checkpoint_conf.save_freq == 0 and self.epoch > 0:
                 self.save_checkpoint(self.epoch)
 
             # Clean up memory
@@ -1206,7 +1207,7 @@ class Trainer:
         tensor_keys = [
             "images", "depths", "extrinsics", "intrinsics", 
             "cam_points", "world_points", "point_masks"
-        ]        
+        ]
         string_keys = ["seq_name"]
         
         for key in tensor_keys:
@@ -1266,25 +1267,28 @@ class Trainer:
     def _process_batch_smplx_data(self, batch: Mapping):
         B, S, width, height, C = batch["world_points"].shape
         
-        smplx_params_aa = batch["smplx_params_world_list"] # [[H, S, 184]]
-        human_mask_list = batch["human_mask_list"]
-        cam_int = batch["intrinsics"] # torch.Size([B, 10, 3, 3])
-        cam_ext = batch["extrinsics"] # torch.Size([B, 10, 3, 4])
+        # smplx_params_aa = batch["smplx_params_world_list"] # [[H, S, 184]]
+        # human_mask_list = batch["human_mask_list"]
+        # cam_int = batch["intrinsics"] # torch.Size([B, 10, 3, 3])
+        # cam_ext = batch["extrinsics"] # torch.Size([B, 10, 3, 4])
         
-        densepose_per_img, track_p3d_per_img, dynamic_mask_per_img = render_densepose(
-            smplx_params_list=smplx_params_aa,
-            human_mask_list=human_mask_list, 
-            intrinsics=cam_int, 
-            extrinsics=cam_ext,
-            image_size=(height, width),
-            densepose_rgb=self.global_densepose_rgb,
-            smplx_models=self.smplx_models,
-            device=self.device,
-            res=518,
-        )
-        batch["densepose"] = densepose_per_img / 255.0
-        batch["track_p3d"] = track_p3d_per_img
-        batch["dynamic_mask"] = dynamic_mask_per_img
+        # densepose_per_img, track_p3d_per_img, dynamic_mask_per_img = render_densepose(
+        #     smplx_params_list=smplx_params_aa,
+        #     human_mask_list=human_mask_list, 
+        #     intrinsics=cam_int, 
+        #     extrinsics=cam_ext,
+        #     image_size=(height, width),
+        #     densepose_rgb=self.global_densepose_rgb,
+        #     smplx_models=self.smplx_models,
+        #     device=self.device,
+        #     res=518,
+        # )
+        # batch["densepose"] = densepose_per_img / 255.0
+        # batch["track_p3d"] = track_p3d_per_img
+        # batch["dynamic_mask"] = dynamic_mask_per_img
+        batch["densepose"] = None
+        batch["track_p3d"] = None
+        batch["dynamic_mask"] = None
         return batch
 
 

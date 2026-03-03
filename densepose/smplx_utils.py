@@ -7,7 +7,9 @@ import os
 
 from densepose.smplx_openpose import SMPLX
 from densepose.renderer_pyrd import Renderer
-from densepose.transform_utils import axis_angle_to_rotation_6d_torch, rot6d_to_axis_angle_torch
+# from densepose.transform_utils import axis_angle_to_rotation_6d_torch, rot6d_to_axis_angle_torch
+from densepose.rotation_utils import rotation_6d_to_matrix, axis_angle_to_matrix, matrix_to_rotation_6d, matrix_to_axis_angle
+# matrix_to_axis_angle
 
 def save_color_pcl(pcl, color, dir, fn):
     # pcl: (n, 3)
@@ -113,48 +115,48 @@ def get_smplx_joints(smplx_params, gender, smplx_models):
     vertices, joints = get_smplx_vertices(poses, betas, trans, gender, openpose_smplx=True, **smplx_models)
     return vertices, joints
 
-def axis_angle_to_matrix(aa):
-    """
-    aa: (B, 3)
-    return: (B, 3, 3)
-    """
-    B = aa.shape[0]
-    angle = torch.linalg.norm(aa, dim=1, keepdim=True).clamp(min=1e-8)
-    axis = aa / angle
+# def axis_angle_to_matrix(aa):
+#     """
+#     aa: (B, 3)
+#     return: (B, 3, 3)
+#     """
+#     B = aa.shape[0]
+#     angle = torch.linalg.norm(aa, dim=1, keepdim=True).clamp(min=1e-8)
+#     axis = aa / angle
 
-    x, y, z = axis.unbind(dim=1)
-    zero = torch.zeros_like(x)
+#     x, y, z = axis.unbind(dim=1)
+#     zero = torch.zeros_like(x)
 
-    K = torch.stack([
-        zero, -z,    y,
-        z,    zero, -x,
-        -y,   x,    zero
-    ], dim=1).reshape(B, 3, 3)
+#     K = torch.stack([
+#         zero, -z,    y,
+#         z,    zero, -x,
+#         -y,   x,    zero
+#     ], dim=1).reshape(B, 3, 3)
 
-    eye = torch.eye(3, device=aa.device).unsqueeze(0)
-    sin = torch.sin(angle).view(B, 1, 1)
-    cos = torch.cos(angle).view(B, 1, 1)
+#     eye = torch.eye(3, device=aa.device).unsqueeze(0)
+#     sin = torch.sin(angle).view(B, 1, 1)
+#     cos = torch.cos(angle).view(B, 1, 1)
 
-    R = eye + sin * K + (1 - cos) * (K @ K)
-    return R
+#     R = eye + sin * K + (1 - cos) * (K @ K)
+#     return R
 
-def matrix_to_axis_angle(R):
-    """
-    R: (B, 3, 3)
-    return: (B, 3)
-    """
-    cos = (R[:, 0, 0] + R[:, 1, 1] + R[:, 2, 2] - 1) / 2
-    cos = cos.clamp(-1 + 1e-6, 1 - 1e-6)
+# def matrix_to_axis_angle(R):
+#     """
+#     R: (B, 3, 3)
+#     return: (B, 3)
+#     """
+#     cos = (R[:, 0, 0] + R[:, 1, 1] + R[:, 2, 2] - 1) / 2
+#     cos = cos.clamp(-1 + 1e-6, 1 - 1e-6)
 
-    angle = torch.acos(cos)
-    sin = torch.sin(angle)
+#     angle = torch.acos(cos)
+#     sin = torch.sin(angle)
 
-    rx = R[:, 2, 1] - R[:, 1, 2]
-    ry = R[:, 0, 2] - R[:, 2, 0]
-    rz = R[:, 1, 0] - R[:, 0, 1]
+#     rx = R[:, 2, 1] - R[:, 1, 2]
+#     ry = R[:, 0, 2] - R[:, 2, 0]
+#     rz = R[:, 1, 0] - R[:, 0, 1]
 
-    axis = torch.stack([rx, ry, rz], dim=1) / (2 * sin.unsqueeze(1))
-    return axis * angle.unsqueeze(1)
+#     axis = torch.stack([rx, ry, rz], dim=1) / (2 * sin.unsqueeze(1))
+#     return axis * angle.unsqueeze(1)
 
 
 def transform_smplx(smplx_params, cam_ext_i, smplx_models, gender="neutral"):
@@ -192,7 +194,8 @@ def smplx_params_from184_to145(smplx_params):
     B, D = smplx_params.shape
     poses_aa, transl, shape = smplx_params[:, :165].reshape(-1, 55, 3), smplx_params[:, 165:168], smplx_params[:, 168:184]
     poses_aa = poses_aa[:, :22].reshape(-1, 22, 3)
-    poses_rot6d = axis_angle_to_rotation_6d_torch(poses_aa)
+    poses_rotmat = axis_angle_to_matrix(poses_aa)
+    poses_rot6d = matrix_to_rotation_6d(poses_rotmat)
     shape = shape[:, :10]
     smplx_params = torch.cat([poses_rot6d.reshape(B, -1), transl.reshape(B, -1), shape.reshape(B, -1)], dim=-1)
     return smplx_params
@@ -202,8 +205,9 @@ def smplx_params_from145_to184(smplx_params):
     B, D = smplx_params.shape
     poses_rot6d, transl, shape = smplx_params[:, :132].reshape(-1, 22, 6), smplx_params[:, 132:135], smplx_params[:, 135:145]
     # expand pose from 22 to 55
-    poses_rot6d = torch.cat([poses_rot6d, torch.zeros(B, 33, 6, device=smplx_params.device)], dim=1)
-    poses_aa = rot6d_to_axis_angle_torch(poses_rot6d)
+    poses_rotmat = rotation_6d_to_matrix(poses_rot6d)
+    poses_rotmat = torch.cat([poses_rotmat, torch.eye(3, device=smplx_params.device).unsqueeze(0).unsqueeze(0).expand(B, 33, -1, -1)], dim=1)
+    poses_aa = matrix_to_axis_angle(poses_rotmat.reshape(-1, 3, 3)).reshape(-1, 55, 3)
     shape = torch.cat([shape[:, :10], torch.zeros(B, 6, device=smplx_params.device)], dim=1)
     smplx_params = torch.cat([poses_aa.reshape(B, -1), transl.reshape(B, -1), shape.reshape(B, -1)], dim=-1)
     return smplx_params

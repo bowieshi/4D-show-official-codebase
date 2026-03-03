@@ -45,7 +45,7 @@ def paste_to_square(data_dict, target_size):
     masks = data_dict["human_masks"]      # [1, T, 518, 392]
     T, C, H, W = images.shape
     # Create new square images and masks
-    square_images = torch.ones((T, C, target_size, target_size), dtype=images.dtype)
+    square_images = torch.zeros((T, C, target_size, target_size), dtype=images.dtype)
     square_masks = torch.zeros((1, T, target_size, target_size), dtype=masks.dtype)
     # Paste original images and masks into the center of the square canvas
     x_offset = (target_size - W) // 2
@@ -56,7 +56,7 @@ def paste_to_square(data_dict, target_size):
     data_dict["images"] = square_images
     data_dict["human_masks"] = square_masks
     # visualization for debugging
-    # save as png file 
+    # save as png file
     os.makedirs(f"inference_results_video/debug_pasted_images", exist_ok=True)
     for i in range(T):
         img = square_images[i].permute(1, 2, 0).cpu().numpy()
@@ -64,8 +64,13 @@ def paste_to_square(data_dict, target_size):
         mask = square_masks[0, i].cpu().numpy().astype(np.uint8) * 255
         combined = np.concatenate((img, np.stack([mask]*3, axis=-1)), axis=1)
         cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"frame_{i:04d}.png"), combined)
+        cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"image_{i:04d}.png"), img[:, :, ::-1])  # Convert RGB to BGR for OpenCV
+        cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"mask_{i:04d}.png"), masks[0, i].cpu().numpy().astype(np.uint8) * 255)
 
     return data_dict
+
+# def VGGT_inference(views, model, device):
+    
 
 def main():
     parser = argparse.ArgumentParser(description="Video Inference Script")
@@ -83,7 +88,7 @@ def main():
                         help="Path to the model configure")
     parser.add_argument("--output_dir", type=str, default="inference_results_video",
                         help="Output directory for results")
-    parser.add_argument("--body_models_path", type=str, default="/vast/projects/lingjie6/egocentric-video-model/boaoshi/baseline/UniSH/body_models",
+    parser.add_argument("--body_models_path", type=str, default="/vast/projects/lingjie6/egocentric-video-model/boaoshi/baseline/PromptHMR/data/body_models",
                         help="Path to SMPL body models")
     parser.add_argument("--device", type=str, default="cuda",
                         help="Device to run inference on")
@@ -153,7 +158,6 @@ def main():
         original_fps=args.original_fps,
         yolo_ckpt=args.yolo_ckpt, sam2_model=args.sam2_model
     )
-
     images = data_dict["images"]          # [T, 3, 518, 392]
     masks = data_dict["human_masks"]      # [1, T, 1920, 1440]
 
@@ -165,8 +169,11 @@ def main():
     )
     data_dict["human_masks"] = masks_resized  # [1, T, 518, 392]
     paste_to_square(data_dict, target_size=args.target_size)  # Paste to square and update data_dict
-
     # Run inference
+
+    torch.set_printoptions(
+        threshold=float('inf'),  # disable "..." truncation
+    )
     results = run_inference(model, data_dict, device, args.chunk_size)
 
     # Create output directory
@@ -230,13 +237,28 @@ def main():
 if __name__ == "__main__":
     main()
 
-# python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint training/logs/exp_14_only_variant_with_smplx_no_vertices_loss_plus_2d_loss_scaled_extrinsic/ckpts/checkpoint_160.pt --cfg training/config/default.yaml
+# python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_17_only_smplx_decoder_fintune_full_smplx_loss_loss_2d_joints_with_gt_camera/ckpts/checkpoint_250.pt
+
+# python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_14_only_variant_with_smplx_no_vertices_loss_plus_2d_loss_scaled_extrinsic/ckpts/checkpoint_160.pt --cfg training/config/default.yaml
 # python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint training/logs/exp_07_only_variant_densepose_pretrain/ckpts/checkpoint_20.pt --cfg training/config/default.yaml
 # python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint training/logs/exp_12_only_variant_with_smplx_no_vertices_loss_plus_2d_loss/ckpts/checkpoint_160.pt --cfg training/config/default.yaml
 # python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint training/logs/exp_17_only_smplx_decoder_fintune_full_smplx_loss_loss_2d_joints_with_gt_camera/ckpts/checkpoint_250.pt --cfg training/config/default.yaml
-# tar -czvf example_video.tar.gz -C /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/inference_results_video example_video
+# python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/pretrained_model/vggt/model.pt
+# python inference/inference.py --video_path test_imgs/multi_human --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/pretrained_model/vggt/model.pt --human_idx 1
+# python inference/inference.py --video_path test_imgs/test_imgs_6fps/seq_000000 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_21_vggt_phmr_896to518/ckpts/checkpoint_60.pt
+# python inference/inference.py --video_path test_imgs/test_imgs_6fps/seq_000000 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_23_not_load_smpl_decoder/ckpts/checkpoint_30.pt
+# python inference/inference.py --video_path test_imgs/test_imgs_6fps/seq_000000 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_24_load_smpl_decoder_logit/ckpts/checkpoint_30.pt
+# tar -czvf seq_000000.tar.gz -C /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/inference_results_video seq_000000
+# tar -xvzf seq_000000.tar.gz
 
-# python demo.py --model_path src/human3r_896L.pth \
+# CUDA_LAUNCH_BLOCKING=1 python demo.py --model_path src/human3r_896L.pth \
 #     --size 512 --seq_path /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/test_imgs/example_video.mp4 \
+#     --subsample 1 --vis_threshold 2 \
+#     --downsample_factor 1 --reset_interval 100
+
+# CUDA_VISIBLE_DEVICES=0 python demo.py --model_path src/human3r_896L.pth \
+#     --size 512 --seq_path /home/boaoshi/baseline/Human3R/examples/example_video.mp4 \
 #     --subsample 1 --use_ttt3r --vis_threshold 2 \
 #     --downsample_factor 1 --reset_interval 100
+# /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_23_not_load_smpl_decoder/rgb_images/rgb_epoch14_step1700_view3.png
+# python scripts/demo_phmr.py --image /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_23_not_load_smpl_decoder/rgb_images/rgb_epoch14_step1700_view3.png

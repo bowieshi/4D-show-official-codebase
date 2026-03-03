@@ -35,26 +35,28 @@ class SMPLWrapper:
         
         # Initialize models for different genders on specified device
         if self.model_type == 'smplx':
-            model_path = os.path.join(model_folder, 'smplx/models') if 'smplx' not in model_folder else model_folder
+            # model_path = os.path.join(model_folder, 'smplx') if 'smplx' not in model_folder else model_folder
+            model_path = model_folder
             self.models['male'] = smplx.create(model_path, model_type='smplx',
                                               gender='neutral',
-                                              ext='npz',
+                                              ext='pkl',
                                               flat_hand_mean=True,
-                                              num_betas=11,
-                                              use_pca=False).to(self.device, dtype=self.dtype)
+                                              num_betas=10,
+                                              use_pca=False
+                                              ).to(self.device, dtype=self.dtype)
             
             self.models['female'] = smplx.create(model_path, model_type='smplx',
                                                 gender='female',
-                                                ext='npz',
-                                                num_betas=11,
+                                                ext='pkl',
+                                                num_betas=10,
                                                 flat_hand_mean=True,
                                                 use_pca=False).to(self.device, dtype=self.dtype)
             
             self.models['neutral'] = smplx.create(model_path, model_type='smplx',
                                                  gender='neutral',
-                                                 ext='npz',
+                                                 ext='pkl',
                                                  flat_hand_mean=True,
-                                                 num_betas=11,
+                                                 num_betas=10,
                                                  use_pca=False).to(self.device, dtype=self.dtype)
         
         elif self.model_type == 'smpl':
@@ -158,7 +160,7 @@ class SMPLWrapper:
         poses = poses.to(self.device, dtype=self.dtype)
         betas = betas.to(self.device, dtype=self.dtype) 
         trans = trans.to(self.device, dtype=self.dtype)
-        
+
         if self.model_type == 'smplx':
             # SMPL-X parameters
             model_out = self.models[gender](
@@ -170,8 +172,70 @@ class SMPLWrapper:
                 jaw_pose=poses[:, 66:69],
                 leye_pose=poses[:, 69:72],
                 reye_pose=poses[:, 72:75],
+                expression=torch.zeros((poses.shape[0], 10), device=self.device, dtype=self.dtype),  # Assuming no expression parameters
                 transl=trans
             )
+            print("trans: ", trans)
+            print("model_out: ", model_out.joints.shape)
+            print("model_out: ", model_out.joints[0])
+            # model_out:  torch.Size([31, 127, 3])
+        #     model_out:  tensor([[-1.9592e-01, -4.0711e-01,  1.7596e+00],                                                        
+        # [-2.4186e-01, -3.9287e-01,  1.6595e+00],                                                                    
+        # [-3.1671e-01, -3.9279e-01,  1.7528e+00],                                                                    
+        # [-1.0964e-01, -3.6984e-01,  1.8181e+00],                                                                    
+        # [-5.3431e-01, -5.3259e-01,  1.4931e+00],                                                                    
+        # [-2.7617e-01, -5.7359e-01,  2.0468e+00],                                                                    
+        # [-4.7389e-02, -4.3651e-01,  1.9154e+00],                                                                    
+        # [-3.4839e-01, -4.5899e-01,  1.8238e+00],                                                                    
+        # [-4.4624e-02, -4.2614e-01,  2.3249e+00],                                                                    
+        # [-1.0540e-01, -4.2883e-01,  1.9135e+00],                                                                    
+        # [-4.1087e-01, -5.6203e-01,  1.7606e+00],                                                                    
+        # [-2.6006e-02, -3.9342e-01,  2.4540e+00],                                                                    
+        # [-9.3790e-02, -5.7709e-01,  1.9899e+00],                                                                    
+        # [-1.1540e-01, -5.2408e-01,  1.9055e+00],                                                                    
+        # [-9.7826e-02, -4.8758e-01,  1.9904e+00],                                                                    
+        # [-2.3852e-04, -6.3583e-01,  1.8794e+00],                                                                    
+        # [-2.4708e-01, -5.1419e-01,  1.8843e+00],                                                                    
+        # [-3.9729e-02, -4.9227e-01,  2.0911e+00],                                                                    
+        # [-3.9155e-01, -3.6576e-01,  1.7225e+00],                                                                    
+        # [ 1.8332e-01, -6.4373e-01,  2.1173e+00],                                                                    
+        # [-5.4165e-01, -3.8867e-01,  1.5262e+00],                                                                    
+        # [ 3.3252e-01, -8.3799e-01,  2.1214e+00],                                                                    
+        # [ 1.1122e-02, -6.2379e-01,  1.8797e+00],                                                                    
+        # [-2.9856e-02, -6.6719e-01,  1.9445e+00],                                                                    
+        # [ 1.7064e-03, -6.1715e-01,  1.9637e+00],                                                                    
+        # [-6.0168e-01, -4.5510e-01,  1.4767e+00],                                                                    
+        # [-6.1912e-01, -4.7242e-01,  1.4568e+00],                                                                    
+        # [-6.3473e-01, -4.8347e-01,  1.4452e+00],                                                                    
+        # [-6.1551e-01, -4.3842e-01,  1.4661e+00],                                                                    
+        # [-6.3614e-01, -4.4935e-01,  1.4466e+00],                                                                    
+        # [-6.5400e-01, -4.5732e-01,  1.4334e+00],                                                                    
+        # [-6.2258e-01, -3.9393e-01,  1.4797e+00],
+        # [-6.3849e-01, -3.9121e-01,  1.4691e+00],
+        # [-6.5444e-01, -3.8924e-01,  1.4590e+00],
+        # [-6.2032e-01, -4.1339e-01,  1.4709e+00],
+        # [-6.3943e-01, -4.2195e-01,  1.4521e+00],
+        # [-6.5790e-01, -4.2696e-01,  1.4383e+00],
+        # [-5.6609e-01, -4.3267e-01,  1.5208e+00],
+        # [-5.6497e-01, -4.6192e-01,  1.5147e+00],
+        # [-5.7397e-01, -4.8566e-01,  1.5094e+00],
+        # [ 4.2438e-01, -8.7339e-01,  2.1427e+00],
+        # [ 4.5004e-01, -8.8796e-01,  2.1541e+00],
+        # [ 4.6856e-01, -8.9980e-01,  2.1582e+00],
+        # [ 4.1810e-01, -8.9669e-01,  2.1415e+00],
+        # [ 4.3984e-01, -9.1630e-01,  2.1498e+00],
+        # [ 4.5700e-01, -9.3205e-01,  2.1535e+00],
+        # [ 3.8206e-01, -9.1565e-01,  2.1179e+00],
+        # [ 3.8880e-01, -9.3374e-01,  2.1184e+00],
+        # [ 3.9616e-01, -9.5124e-01,  2.1186e+00],
+        # [ 3.9852e-01, -9.0944e-01,  2.1302e+00],
+        # [ 4.1740e-01, -9.2875e-01,  2.1382e+00],
+        # [ 4.3240e-01, -9.4667e-01,  2.1416e+00],
+        # [ 3.8274e-01, -8.3578e-01,  2.1189e+00],
+        # [ 4.0791e-01, -8.2429e-01,  2.1302e+00],
+        # [ 4.3335e-01, -8.2216e-01,  2.1348e+00],
+        # [-6.5982e-02, -6.1394e-01,  1.9698e+00],
+        # [-2.9859e-03, -6.1398e-01,  1.9733e+00],
         elif self.model_type == 'smpl':
             # SMPL parameters (72 dimensions: 3 for global_orient + 69 for body_pose)
             model_out = self.models[gender](

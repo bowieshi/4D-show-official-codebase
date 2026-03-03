@@ -6,42 +6,263 @@
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
+from torchvision.transforms import Normalize, ToTensor, Compose
 from huggingface_hub import PyTorchModelHubMixin  # used for model hub
+
+from typing import List
 
 from vggt.models.aggregator import Aggregator
 from vggt.heads.camera_head import CameraHead
 from vggt.heads.dpt_head import DPTHead
-from vggt.heads.track_head import TrackHead
-from vggt.heads.smpl_head import SMPLHead
-from vggt.models.human_fuse import HumanFeatureFuseNet
+from vggt.utils.pose_enc import pose_encoding_to_extri_intri
+
+from ..phmr.prompt_encoder import PromptEncoder
+from ..phmr.smpl_decoder_phmr import SMPLDecoder
+from ..phmr.twoway_transformer_phmr import TwoWayTransformer
+from ..phmr.image_encoder import ImageEncoder
+from ..phmr.camera_embed import CameraEncoder
+# from trellis.models.sparse_structure_flow import ModulatedMultiViewCond
+import random
+
+import numpy as np
+
+def freeze_all_params(modules):
+    for module in modules:
+        try:
+            for n, param in module.named_parameters():
+                param.requires_grad = False
+        except AttributeError:
+            # module is directly a parameter
+            module.requires_grad = False
 
 
-def randomly_set_null_condition(f_condition, uncond_prob=0.1):
-    """Conditions are in shape (B, L, *)"""
-    f_condition_random = []
-    for f in f_condition:
-        f_copy = f.clone()
-        mask = torch.rand(f.shape[:2]) < uncond_prob
-        f_copy[mask] = 0.0
-        f_condition_random.append(f_copy)
-    return tuple(f_condition_random)
+class SpatialRefineUpsample(nn.Module):
+    """
+    Bilinear upsample + zero-init conv projection
+    Projects: src_dim → tgt_dim
+    """
+    def __init__(self, src_dim, tgt_dim, tgt_size):
+        super().__init__()
+        self.tgt_size = tgt_size
 
+        self.refine = nn.Conv2d(
+            src_dim,
+            tgt_dim,
+            kernel_size=3,
+            padding=1
+        )
+
+        # # Zero init → initial branch output = 0
+        # nn.init.zeros_(self.refine.weight)
+        # nn.init.zeros_(self.refine.bias)
+
+    def forward(self, x):
+        # x: (B, C, H, W)
+        x = F.interpolate(
+            x,
+            size=(self.tgt_size, self.tgt_size),
+            mode="bilinear",
+            align_corners=False
+        )
+        x = self.refine(x)
+        return x
+
+class StablePatchwiseGeometryInjector(nn.Module):
+    """
+    4-layer patchwise VGGT feature injection into HMR feature.
+    """
+    def __init__(self, src_dim=2048, tgt_dim=1024, src_size=37, tgt_size=64, num_layers=4, intermediate_layer_idx=[23, 17, 11, 4]):
+        super().__init__()
+        self.src_dim = src_dim
+        self.tgt_dim = tgt_dim
+        self.src_size = src_size
+        self.tgt_size = tgt_size
+        self.num_layers = num_layers
+        self.intermediate_layer_idx = intermediate_layer_idx
+        
+        # Normalize over correct VGGT channel dim
+        self.norms = nn.ModuleList([
+            nn.LayerNorm(src_dim)
+            for _ in range(num_layers)
+        ])
+
+        # Spatial + channel projection
+        self.upsamplers = nn.ModuleList([
+            SpatialRefineUpsample(src_dim, tgt_dim, tgt_size)
+            for _ in range(num_layers)
+        ])
+
+        # Zero-init scalar gates
+        # self.alpha = nn.Parameter(torch.zeros(num_layers))
+
+
+    def forward(
+        self,
+        vggt_feats_list: List[torch.Tensor],  # 4 x (B,37,37,C)
+        patch_start_idx: int
+    ) -> torch.Tensor:
+
+        feature_list = []
+        B, S, patch_n, dim = vggt_feats_list[0].shape
+
+        for i, layer_idx in enumerate(self.intermediate_layer_idx):
+
+            vggt_feats = vggt_feats_list[layer_idx][:, :, patch_start_idx:].reshape(B*S, self.src_size, self.src_size, self.src_dim)
+            # ----- normalize for stable distribution -----
+            vggt_feats = self.norms[i](vggt_feats)
+            # ----- convert to (B,C,H,W) -----
+            vggt_feats = vggt_feats.permute(0, 3, 1, 2)
+            # ----- spatially align -----
+            vggt_feats = self.upsamplers[i](vggt_feats)
+            # ----- back to (B,H,W,C) -----
+            vggt_feats = vggt_feats.permute(0, 2, 3, 1)
+            # ----- gated patchwise addition -----
+            feature_list.append(vggt_feats)
+            # feature_list.append(self.alpha[i] * vggt_feats)
+
+        return feature_list
+
+from PIL import Image, ImageOps
+def pad_image(img, IMG_SIZE=896, zoom=None):
+    size = np.array([img.shape[1], img.shape[0]])
+    scale = IMG_SIZE / max(size)
+    offset = (IMG_SIZE - scale * size) / 2
+
+    img_pil = Image.fromarray(img)
+    img_pil = ImageOps.contain(img_pil, (IMG_SIZE,IMG_SIZE))
+    img_pil = ImageOps.pad(img_pil, size=(IMG_SIZE,IMG_SIZE))
+
+    img = np.array(img_pil)
+    return img
+    item['cam_int_original'] = item['cam_int'].clone()
+    item['cam_int'] = item['cam_int'].mean(dim=0, keepdim=True)
+    item['cam_int'][:,:2] *= scale
+    item['cam_int'][:,:2,-1] += offset
+    item['cam_int'][:,:2] /= zoom
+
+    if item['boxes'] is not None:
+        item['boxes'][:,:4] *= scale
+        item['boxes'][:,:2] += offset
+        item['boxes'][:,2:4] += offset
+
+        zoom_offset = (IMG_SIZE - int(zoom * IMG_SIZE)) / 2
+        item['boxes'][:,:4] -= zoom_offset
+        item['boxes'][:,:4] /= zoom
+        item['boxes'][:,:4] = item['boxes'][:,:4].clip(0, IMG_SIZE)
+
+    if item['kpts'] is not None:
+        kpts = item['kpts'].clone()
+        kpts[:,:,:2] *= scale
+        kpts[:,:,:2] += offset
+        item['kpts'] = kpts
+
+    item['image_scale'] = scale
+    item['image_offset'] = offset
+
+    return item
 
 class VGGT(nn.Module, PyTorchModelHubMixin):
-    def __init__(self, img_size=518, patch_size=14, embed_dim=1024,
-                 enable_camera=True, enable_point=True, enable_depth=True, enable_smpl=True, enable_track=True):
+    def __init__(self, cfg, img_size=518, patch_size=14, embed_dim=1024):
         super().__init__()
-
+        self.cfg = cfg
         self.aggregator = Aggregator(img_size=img_size, patch_size=patch_size, embed_dim=embed_dim)
-        self.human_fuse_net = HumanFeatureFuseNet(latent_dim=embed_dim)
 
-        self.camera_head = CameraHead(dim_in=2 * embed_dim) if enable_camera else None
-        self.point_head = DPTHead(dim_in=2 * embed_dim, output_dim=4, activation="inv_log", conf_activation="expp1") if enable_point else None
-        self.depth_head = DPTHead(dim_in=2 * embed_dim, output_dim=2, activation="exp", conf_activation="expp1") if enable_depth else None
-        self.track_head = TrackHead(dim_in=2 * embed_dim, patch_size=patch_size) if enable_track else None
-        self.smpl_head = SMPLHead(dim_in=2 * embed_dim) if enable_smpl else None
+        self.camera_head = CameraHead(dim_in=2 * embed_dim)
+        self.point_head = DPTHead(dim_in=2 * embed_dim, output_dim=4, activation="inv_log", conf_activation="expp1")
+        self.depth_head = DPTHead(dim_in=2 * embed_dim, output_dim=2, activation="exp", conf_activation="expp1")
+        self.densepose_head = DPTHead(dim_in=2 * embed_dim, output_dim=4, activation="inv_log", conf_activation="expp1") if cfg.enable_densepose else None
 
-    def forward(self, images: torch.Tensor, vit_feature: torch.Tensor, bbx_xys: torch.Tensor, kp2d: torch.Tensor, query_points: torch.Tensor = None):
+        # embed_dim: int,
+        self.enable_smplx = cfg.enable_smplx
+        if self.enable_smplx:
+            backbone = cfg.smplx_cfg.BACKBONE
+            hmr_patch_size = cfg.smplx_cfg.PATCH_SIZE
+            image_size = cfg.smplx_cfg.IMG_SIZE
+            image_embedding_size = cfg.smplx_cfg.IMG_SIZE // cfg.smplx_cfg.PATCH_SIZE
+            prompt_embed_dim = cfg.smplx_cfg.EMBED_DIM
+            decoder_depth = cfg.smplx_cfg.DECODER_DEPTH
+            regressor_depth = cfg.smplx_cfg.REGRESSOR_DEPTH
+            mlp_dim = cfg.smplx_cfg.MLP_DIM
+            inverse_depth = cfg.smplx_cfg.INVERSE_DEPTH
+            decoder_attention = cfg.smplx_cfg.TRANSFORMER
+            mask_prompt = cfg.smplx_cfg.MASK_PROMPT
+            prompt_type = cfg.smplx_cfg.PROMPT_TYPE
+            geometry_depth = cfg.smplx_cfg.GEOMETRY_DEPTH
+            # phmr_encoder_pretrained_path = cfg.smplx_cfg.PHMR_PRETRAINED_CKPT_PATH
+            
+            self.prompt_encoder = PromptEncoder(
+                embed_dim=prompt_embed_dim,
+                input_image_size=(image_size, image_size),
+                image_embedding_size=(image_embedding_size, image_embedding_size),
+                clip_encoder=None,
+                mask_prompt=mask_prompt
+            ) if cfg.enable_smplx else None
+
+            # SMPL Decoder
+            transformer=TwoWayTransformer(
+                depth=decoder_depth,
+                geometry_depth=geometry_depth,
+                embedding_dim=prompt_embed_dim,
+                mlp_dim=mlp_dim,
+                num_heads=8,
+                attention_block=decoder_attention
+            ) if cfg.enable_smplx else None
+            self.smpl_decoder = SMPLDecoder(
+                transformer=transformer,
+                transformer_dim=prompt_embed_dim,
+                smpl_head_hidden_dim=prompt_embed_dim,
+                smpl_head_depth=regressor_depth,
+                inverse_depth=inverse_depth,
+            ) if cfg.enable_smplx else None
+            
+            self.image_encoder = ImageEncoder(backbone, prompt_embed_dim) if cfg.smplx_cfg.enable_phmr_encoder else None
+            self.cam_encoder = CameraEncoder(patch_size=hmr_patch_size, img_size=image_size)
+
+            # set default camera intrinsics based on image size, can be overridden by dataset-specific intrinsics if provided in the batch
+            h, w = 896, 896
+            self.cam_int = torch.tensor([[[(h**2+w**2)**0.5, 0, w/2.],
+                                     [0, (h**2+w**2)**0.5, h/2.],
+                                     [0, 0, 1]]])
+
+            self.geometry_injector = StablePatchwiseGeometryInjector(
+                src_dim=2 * embed_dim,
+                tgt_dim=prompt_embed_dim,
+                src_size=img_size // patch_size,
+                tgt_size=image_embedding_size,
+                num_layers=4,
+                intermediate_layer_idx=[23, 17, 11, 4]
+            )
+
+
+        self.set_freeze()
+
+    def set_freeze(self):
+        to_be_frozen = [self.aggregator.patch_embed]
+        # if self.image_encoder is not None:
+        #     to_be_frozen.append(self.image_encoder.backbone)
+        #     to_be_frozen.append(self.image_encoder.neck)
+        freeze_all_params(to_be_frozen)
+    
+    def sample_humans(self, batch):
+        # human_mask_list: B * [H, S, H, W]
+        # smplx_params_list: B * [H, S, 184]
+        B = len(batch["human_mask_list"])
+        sampled_masks_list = []
+        sampled_idx_list = []
+        for i in range(B):
+            H, S, res, _ = batch["human_mask_list"][i].shape
+            sampled_idx = random.randint(0, H-1)
+            sampled_masks_list.append(batch["human_mask_list"][i][sampled_idx])
+            sampled_idx_list.append(sampled_idx)
+        sampled_masks_list = torch.stack(sampled_masks_list, dim=0)
+        sampled_masks_list = sampled_masks_list.float()
+        sampled_idx_list = torch.tensor(sampled_idx_list, dtype=torch.int32)
+        # sampled_masks_list [B, S, H, W]
+        # sampled_idx_list [B]
+        return sampled_masks_list, sampled_idx_list
+
+    def forward(self, batch, images=None):
         """
         Forward pass of the VGGT model.
 
@@ -65,59 +286,209 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
                 - track (torch.Tensor): Point tracks with shape [B, S, N, 2] (from the last iteration), in pixel coordinates
                 - vis (torch.Tensor): Visibility scores for tracked points with shape [B, S, N]
                 - conf (torch.Tensor): Confidence scores for tracked points with shape [B, S, N]
-        """        
-        # If without batch dimension, add it
-        if len(images.shape) == 4:
-            images = images.unsqueeze(0)
-            
-        if query_points is not None and len(query_points.shape) == 2:
-            query_points = query_points.unsqueeze(0)
+        """
+        autocast_amp = torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16)
+
+        if images is None:
+            images = batch["images"]
+        # images: [10, 4, 3, 518, 518]
         
-        f_condition = vit_feature, bbx_xys, kp2d
-        if self.training:
-            f_condition = randomly_set_null_condition(f_condition, 0.1)
-        
-        human_tokens = self.human_fuse_net(*f_condition)
+        with autocast_amp:
+            aggregated_tokens_list, patch_start_idx = self.aggregator(images)
+        B, S = images.shape[:2]
 
-        aggregated_tokens_list, patch_start_idx = self.aggregator(images, human_tokens)
+        predictions = dict()
 
-        predictions = {}
-
-        with torch.cuda.amp.autocast(enabled=False):
-            if self.camera_head is not None:
-                pose_enc_list = self.camera_head(aggregated_tokens_list)
-                predictions["pose_enc"] = pose_enc_list[-1]  # pose encoding of the last iteration
-                predictions["pose_enc_list"] = pose_enc_list
-            
-            if self.smpl_head is not None:
-                smpl_token = self.smpl_head(aggregated_tokens_list)
-                # predictions["smpl_params"] = smpl_token[-1]  # smpl params of the last iteration
-                predictions["smpl_params_list"] = smpl_token
-                
-            if self.depth_head is not None:
-                depth, depth_conf = self.depth_head(
-                    aggregated_tokens_list, images=images, patch_start_idx=patch_start_idx
-                )
-                predictions["depth"] = depth
-                predictions["depth_conf"] = depth_conf
-
-            if self.point_head is not None:
-                pts3d, pts3d_conf = self.point_head(
-                    aggregated_tokens_list, images=images, patch_start_idx=patch_start_idx
-                )
-                predictions["world_points"] = pts3d
-                predictions["world_points_conf"] = pts3d_conf
-
-        if self.track_head is not None and query_points is not None:
-            track_list, vis, conf = self.track_head(
-                aggregated_tokens_list, images=images, patch_start_idx=patch_start_idx, query_points=query_points
+        if self.cfg.enable_densepose:
+            dp_map, dp_map_conf = self.densepose_head(
+                aggregated_tokens_list, images, patch_start_idx
             )
-            predictions["track"] = track_list[-1]  # track of the last iteration
-            predictions["vis"] = vis
-            predictions["conf"] = conf
+            predictions["densepose_maps_variant_list"] = dp_map
+            predictions["densepose_maps_conf_variant_list"] = dp_map_conf
 
-        if not self.training:
-            predictions["images"] = images  # store the images for visualization during inference
+
+        pose_enc_list = self.camera_head(aggregated_tokens_list)
+        predictions["pose_enc"] = pose_enc_list[-1]  # pose encoding of the last iteration
+        predictions["pose_enc_list"] = pose_enc_list
+        image_hw = batch['images'].shape[-2:]
+        pred_extrinsics, pred_intrinsics = pose_encoding_to_extri_intri(pose_enc_list[-1], image_size_hw=image_hw, pose_encoding_type="absT_quaR_FoV", build_intrinsics=True)
+
+        if self.depth_head is not None:
+            depth, depth_conf = self.depth_head(
+                aggregated_tokens_list, images=images, patch_start_idx=patch_start_idx
+            )
+            predictions["depth"] = depth
+            predictions["depth_conf"] = depth_conf
+        
+        if self.cfg.enable_smplx:
+            B, S, C, H, W = images.shape
+            images_hmr = images.reshape(-1, C, H, W).permute(0, 2, 3, 1)
+            normalization = Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
+            # resize to cfg.smplx_cfg.IMG_SIZE
+            images_resized = []
+            for i in range(images_hmr.shape[0]):
+                images_resized.append(pad_image((images_hmr[i] * 255).cpu().numpy().astype(np.uint8), 896, None))
+
+            images_interpolate = torch.from_numpy(np.array(images_resized)).to(images.device).float().permute(0, 3, 1, 2) / 255.0
+            images_interpolate_normalized = normalization(images_interpolate)
+            if self.cfg.smplx_cfg.enable_phmr_encoder:
+                image_embeddings = self.image_encoder(images_interpolate_normalized) # torch.Size([B*S, 2048, 64, 64])
+                cam_int_b = self.cam_int.expand(B*S, -1, -1).to(image_embeddings.device)
+                # cam_int_b = pred_intrinsics.reshape(B*S, 3, 3)
+                image_embeddings = self.cam_encoder(image_embeddings, cam_int_b)
+            else:
+                image_embeddings = None
+            
+            sampled_masks_list, sampled_idx_list = self.sample_humans(batch)
+            masks = sampled_masks_list.float() * 255.0
+            sparse_prompt_embeddings, dense_prompt_embeddings = self.prompt_encoder(boxes=None, masks=masks.reshape(-1, *masks.shape[2:]))
+            img_pe = self.prompt_encoder.get_dense_pe()
+            geometry_embeddings_list = self.geometry_injector(aggregated_tokens_list,patch_start_idx=patch_start_idx)
+            smplx_params, scale = self.smpl_decoder(
+                batch["intrinsics"].reshape(B*S, 3, 3).to(image_embeddings.device),
+                geometry_embeddings_list, 
+                image_embeddings, 
+                img_pe, 
+                sparse_prompt_embeddings, 
+                dense_prompt_embeddings, 
+                crossperson=False
+            )
+            smplx_params = smplx_params.reshape(B, S, -1)
+            scale = scale.reshape(B, S, -1)
+            predictions["smplx_params"] = smplx_params
+            predictions["scale"] = scale
+            predictions["sampled_idx_list"] = sampled_idx_list
+
+        aggregated_tokens_list_dpt = aggregated_tokens_list
+        # if self.cfg.decoder_enable_mask == True:
+        #     mask = mask.float()
+        #     patch_h, patch_w = images.shape[-2] // self.aggregator.patch_size, images.shape[-1] // self.aggregator.patch_size
+        #     # downsample to patch resolution
+        #     patch_mask = F.interpolate(
+        #         mask.view(B * S, 1, H, W),
+        #         size=(patch_h, patch_w),
+        #         mode="nearest"
+        #     )  # (B*S, 1, patch_h, patch_w)
+        #     patch_mask = patch_mask.view(B, S, -1)
+        #     for layer_idx in self.point_head.intermediate_layer_idx:
+        #         x = aggregated_tokens_list_dpt[layer_idx][:, :, patch_start_idx:] * patch_mask.unsqueeze(-1)
+        #         aggregated_tokens_list_dpt[layer_idx] = torch.cat((aggregated_tokens_list_dpt[layer_idx][:, :, :patch_start_idx], x), dim=2)
+        
+        pointmaps_variant, pointmaps_variant_conf = self.point_head(
+            aggregated_tokens_list_dpt, images, patch_start_idx
+        )
+        predictions["pointmaps_variant"] = pointmaps_variant
+        predictions["pointmaps_variant_conf"] = pointmaps_variant_conf
 
         return predictions
+    
+    def inference(self, batch):
+        images = batch["images"]
+        masks = batch["human_mask_list"] * 255.0
+        aggregated_tokens_list, patch_start_idx = self.aggregator(images)
+        B, S = images.shape[:2]
 
+        predictions = dict()
+
+        if self.cfg.enable_densepose:
+            dp_map, dp_map_conf = self.densepose_head(
+                aggregated_tokens_list, images, patch_start_idx
+            )
+            predictions["densepose_maps_variant_list"] = dp_map
+            predictions["densepose_maps_conf_variant_list"] = dp_map_conf
+
+
+        pose_enc_list = self.camera_head(aggregated_tokens_list)
+        predictions["pose_enc"] = pose_enc_list[-1]  # pose encoding of the last iteration
+        predictions["pose_enc_list"] = pose_enc_list
+        image_hw = images.shape[-2:]
+        pred_extrinsics, pred_intrinsics = pose_encoding_to_extri_intri(pose_enc_list[-1], image_size_hw=image_hw, pose_encoding_type="absT_quaR_FoV", build_intrinsics=True)
+
+        if self.depth_head is not None:
+            depth, depth_conf = self.depth_head(
+                aggregated_tokens_list, images=images, patch_start_idx=patch_start_idx
+            )
+            predictions["depth"] = depth
+            predictions["depth_conf"] = depth_conf
+
+        if self.cfg.enable_smplx:
+            B, S, C, H, W = images.shape
+            images_hmr = images.reshape(-1, C, H, W).permute(0, 2, 3, 1)
+            normalization = Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
+            # resize to cfg.smplx_cfg.IMG_SIZE
+            images_resized = []
+            for i in range(images_hmr.shape[0]):
+                images_resized.append(pad_image((images_hmr[i] * 255).cpu().numpy().astype(np.uint8), 896, None))
+            # images_interpolate = F.interpolate(
+            #     (images).reshape(-1, C, H, W), 
+            #     size=(self.cfg.smplx_cfg.IMG_SIZE, self.cfg.smplx_cfg.IMG_SIZE), 
+            #     mode='bilinear'
+            # )
+            images_interpolate = torch.from_numpy(np.array(images_resized)).to(images.device).float().permute(0, 3, 1, 2) / 255.0
+            images_interpolate_normalized = normalization(images_interpolate)
+            if self.cfg.smplx_cfg.enable_phmr_encoder:
+                image_embeddings = self.image_encoder(images_interpolate_normalized) # torch.Size([B*S, 2048, 64, 64])
+                cam_int_b = self.cam_int.expand(B*S, -1, -1).to(image_embeddings.device)
+                image_embeddings = self.cam_encoder(image_embeddings, cam_int_b)
+            else:
+                image_embeddings = None
+            sparse_prompt_embeddings, dense_prompt_embeddings = self.prompt_encoder(boxes=None, masks=masks.reshape(-1, *masks.shape[2:]))
+            img_pe = self.prompt_encoder.get_dense_pe()
+            # dense_prompt_embeddings:  torch.Size([1, 1024, 64, 64])
+            # sparse_prompt_embeddings:  torch.Size([1, 3, 1024])
+            # img_pe:  torch.Size([1, 1024, 64, 64])
+            # pred_intrinsics.reshape(B*S, 3, 3)
+            geometry_embeddings_list = self.geometry_injector(aggregated_tokens_list,patch_start_idx=patch_start_idx)
+            smplx_params, scale = self.smpl_decoder(
+                self.cam_int.expand(B*S, -1, -1).to(image_embeddings.device),
+                geometry_embeddings_list, 
+                image_embeddings, 
+                img_pe, 
+                sparse_prompt_embeddings, 
+                dense_prompt_embeddings, 
+                crossperson=False
+            )
+            smplx_params = smplx_params.reshape(B, S, -1)
+            scale = scale.reshape(B, S, -1)
+            predictions["smplx_params"] = smplx_params
+            predictions["scale"] = scale
+
+        aggregated_tokens_list_dpt = aggregated_tokens_list
+        if self.cfg.decoder_enable_mask == True:
+            masks = masks.float().to(images.device) / 255.0
+            patch_h, patch_w = images.shape[-2] // self.aggregator.patch_size, images.shape[-1] // self.aggregator.patch_size
+            # downsample to patch resolution
+            patch_mask = F.interpolate(
+                masks.view(B * S, 1, H, W),
+                size=(patch_h, patch_w),
+                mode="nearest"
+            )  # (B*S, 1, patch_h, patch_w)
+            patch_mask = patch_mask.view(B, S, -1)
+            for layer_idx in self.point_head.intermediate_layer_idx:
+                x = aggregated_tokens_list_dpt[layer_idx][:, :, patch_start_idx:] * patch_mask.unsqueeze(-1)
+                aggregated_tokens_list_dpt[layer_idx] = torch.cat((aggregated_tokens_list_dpt[layer_idx][:, :, :patch_start_idx], x), dim=2)
+
+
+        pointmaps_variant, pointmaps_variant_conf = self.point_head(
+            aggregated_tokens_list_dpt, images, patch_start_idx
+        )
+        predictions["pointmaps_variant"] = pointmaps_variant
+        predictions["pointmaps_variant_conf"] = pointmaps_variant_conf
+        return predictions
+
+    def load_state_dict(self, ckpt, **kw):
+
+        if self.enable_smplx:
+            phmr_pretrained_ckpt_path = self.cfg.smplx_cfg.PHMR_PRETRAINED_CKPT_PATH
+
+            weight = torch.load(phmr_pretrained_ckpt_path, map_location='cuda', weights_only=True)
+            ckpt_phmr = weight['state_dict']
+            # model = model.load_state_dict(weight['state_dict'], strict=False)
+            ckpt = ckpt | ckpt_phmr
+        exclude = ["track_head", "smpl_decoder"]
+        # "smpl_decoder"
+        # don't load these VGGT heads as not needed
+        ckpt = {k:v for k, v in ckpt.items() if k.split('.')[0] not in exclude}
+        model = super().load_state_dict(ckpt, **kw)
+
+        return model

@@ -128,6 +128,11 @@ def normalize_camera_extrinsics_and_points_batch(
         valid_count = point_masks.sum(dim=[1,2,3])
         avg_scale = (dist_sum / (valid_count + 1e-3)).clamp(min=1e-6, max=1e6)
 
+        # print("dist: ", dist.shape, dist.mean(), dist.min(), dist.max())
+        # print("dist_sum: ", dist_sum)
+        # print("valid_count: ", valid_count)
+        # print("avg_scale: ", avg_scale)
+
 
         new_world_points = new_world_points / avg_scale.view(-1, 1, 1, 1, 1)
         new_extrinsics[:, :, :3, 3] = new_extrinsics[:, :, :3, 3] / avg_scale.view(-1, 1, 1)

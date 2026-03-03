@@ -117,6 +117,7 @@ class ComposedDataset(Dataset, ABC):
         cam_points = torch.from_numpy(np.stack(batch["cam_points"]).astype(np.float32))
         world_points = torch.from_numpy(np.stack(batch["world_points"]).astype(np.float32))
         point_masks = torch.from_numpy(np.stack(batch["point_masks"])) # Mask indicating valid depths / world points / cam points per frame
+        smplx_params_camera_list = torch.from_numpy(batch["smplx_params_camera_list"])
         smplx_params_world_list = torch.from_numpy(batch["smplx_params_world_list"])
         view_index = torch.from_numpy(np.stack(batch["view_index"]).astype(np.int64))
         human_mask_list = torch.from_numpy(batch["human_mask_list"])
@@ -146,6 +147,7 @@ class ComposedDataset(Dataset, ABC):
             "cam_points": cam_points,
             "world_points": world_points,
             "point_masks": point_masks, 
+            "smplx_params_camera_list": smplx_params_camera_list,
             "smplx_params_world_list": smplx_params_world_list,
             "view_index": view_index, 
             "human_mask_list": human_mask_list,

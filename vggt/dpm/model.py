@@ -1,15 +1,17 @@
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from vggt.heads.camera_head import CameraHead
 from vggt.heads.dpt_head import DPTHead
 from vggt.layers.rope import PositionGetter
+from vggt.utils.pose_enc import pose_encoding_to_extri_intri
 
 from .aggregator import Aggregator
 from .decoder import Decoder
 from ..phmr.prompt_encoder import PromptEncoder
 from ..phmr.smpl_decoder_phmr import SMPLDecoder
-from ..phmr.twoway_transformer import TwoWayTransformer
+from ..phmr.twoway_transformer_phmr import TwoWayTransformer
 from ..phmr.image_encoder import ImageEncoder
 from trellis.models.sparse_structure_flow import ModulatedMultiViewCond
 
@@ -74,15 +76,15 @@ class VDPM(nn.Module):
             ) if cfg.enable_smplx else None
 
             # SMPL Decoder
-            smpl_transformer=TwoWayTransformer(
+            transformer=TwoWayTransformer(
                 depth=decoder_depth,
                 embedding_dim=prompt_embed_dim,
                 mlp_dim=mlp_dim,
                 num_heads=8,
                 attention_block=decoder_attention
             ) if cfg.enable_smplx else None
-            self.smpl_head = SMPLDecoder(
-                transformer=smpl_transformer,
+            self.smpl_decoder = SMPLDecoder(
+                transformer=transformer,
                 transformer_dim=prompt_embed_dim,
                 smpl_head_hidden_dim=prompt_embed_dim,
                 smpl_head_depth=regressor_depth,
@@ -162,19 +164,19 @@ class VDPM(nn.Module):
         pointmaps_invariant = []
         pointmaps_invariant_conf = []
 
-
-        pointmaps_variant, pointmaps_variant_conf = self.point_head(
-            aggregated_tokens_list, images, patch_start_idx
-        )
-        predictions["pointmaps_variant"] = pointmaps_variant
-        predictions["pointmaps_variant_conf"] = pointmaps_variant_conf
-        
         if self.cfg.enable_densepose:
             dp_map, dp_map_conf = self.densepose_head(
                 aggregated_tokens_list, images, patch_start_idx
             )
             predictions["densepose_maps_variant_list"] = dp_map
             predictions["densepose_maps_conf_variant_list"] = dp_map_conf
+
+
+        pose_enc_list = self.camera_head(aggregated_tokens_list)
+        predictions["pose_enc"] = pose_enc_list[-1]  # pose encoding of the last iteration
+        predictions["pose_enc_list"] = pose_enc_list
+        image_hw = batch['images'].shape[-2:]
+        pred_extrinsics, pred_intrinsics = pose_encoding_to_extri_intri(pose_enc_list[-1], image_size_hw=image_hw, pose_encoding_type="absT_quaR_FoV", build_intrinsics=True)
 
         if self.cfg.enable_smplx:
             images = batch["images"]
@@ -198,15 +200,15 @@ class VDPM(nn.Module):
             # dense_embeddings = dense_embeddings.reshape(-1, dim, patch_H, patch_W)
             # self.position_getter = PositionGetter()
             # pos = self.position_getter(B * S, patch_H, patch_W, device=dense_embeddings.device)
-            img_pe = self.prompt_encoder.get_dense_pe(size=dense_embeddings.shape[-2:])
-            cam_intrinsic = batch["cam_intrinsic"].reshape(B*S, 3, 3)
-            smplx_params, scale = self.smpl_head(
-                cam_intrinsic, 
+            img_pe = self.prompt_encoder.get_dense_pe(size=dense_prompt_embeddings.shape[-2:])
+            smplx_params, scale = self.smpl_decoder(
+                pred_intrinsics.reshape(B*S, 3, 3), 
                 aggregated_tokens_list, 
                 image_embeddings, 
                 img_pe, 
                 sparse_prompt_embeddings, 
-                dense_prompt_embeddings
+                dense_prompt_embeddings, 
+                crossperson=False
             )
             smplx_params = smplx_params.reshape(B, S, -1)
             scale = scale.reshape(B, S, -1)
@@ -214,6 +216,27 @@ class VDPM(nn.Module):
             predictions["scale"] = scale
             predictions["sampled_idx_list"] = sampled_idx_list
 
+        aggregated_tokens_list_dpt = aggregated_tokens_list
+        if self.decoder_enable_mask == True:
+            mask = mask.float()
+            patch_h, patch_w = images.shape[-2] // self.aggregator.patch_size, images.shape[-1] // self.aggregator.patch_size
+            # downsample to patch resolution
+            patch_mask = F.interpolate(
+                mask.view(B * S, 1, H, W),
+                size=(patch_h, patch_w),
+                mode="nearest"
+            )  # (B*S, 1, patch_h, patch_w)
+            patch_mask = patch_mask.view(B, S, -1)
+            patch_start_idx = 6
+            for layer_idx in self.point_head.intermediate_layer_idx:
+                x = aggregated_tokens_list_dpt[layer_idx][:, :, patch_start_idx:] * patch_mask.unsqueeze(-1)
+                aggregated_tokens_list_dpt[layer_idx] = torch.cat((aggregated_tokens_list_dpt[layer_idx][:, :, :patch_start_idx], x), dim=2)
+        pointmaps_variant, pointmaps_variant_conf = self.point_head(
+            aggregated_tokens_list_dpt, images, patch_start_idx
+        )
+        predictions["pointmaps_variant"] = pointmaps_variant
+        predictions["pointmaps_variant_conf"] = pointmaps_variant_conf
+        
         # aggregated_tokens_list:  24 torch.Size([10, 4, 1375, 2048])
         # patch_start_idx:  6
         # pointmaps_variant:  torch.Size([10, 4, 518, 518, 3])
@@ -253,10 +276,6 @@ class VDPM(nn.Module):
             
             predictions["pointmaps_invariant"] = pointmaps_invariant
             predictions["pointmaps_invariant_conf"] = pointmaps_invariant_conf
-
-        pose_enc_list = self.camera_head(aggregated_tokens_list)
-        predictions["pose_enc"] = pose_enc_list[-1]  # pose encoding of the last iteration
-        predictions["pose_enc_list"] = pose_enc_list
         
         return predictions
 
@@ -285,29 +304,61 @@ class VDPM(nn.Module):
             predictions["densepose_maps_variant_list"] = dp_map
             predictions["densepose_maps_conf_variant_list"] = dp_map_conf
 
+        pose_enc_list = self.camera_head(aggregated_tokens_list)
+        predictions["pose_enc"] = pose_enc_list[-1]  # pose encoding of the last iteration
+        predictions["pose_enc_list"] = pose_enc_list
+        image_hw = batch['images'].shape[-2:]
+        pred_extrinsics, pred_intrinsics = pose_encoding_to_extri_intri(pose_enc_list[-1], image_size_hw=image_hw, pose_encoding_type="absT_quaR_FoV", build_intrinsics=True)
+
         if self.cfg.enable_smplx:
-            images = batch["images"]
-            B, S, C, H, W= images.shape
-            images = images.reshape(-1, C, H, W)
+            B, S, C, H, W= batch["images"].shape
             if self.cfg.smplx_cfg.enable_phmr_encoder:
-                image_embeddings = self.image_encoder(images) # torch.Size([B*S, 2048, 37, 37])
+                image_embeddings = self.image_encoder(batch["images"].reshape(-1, C, H, W)) # torch.Size([B*S, 2048, 37, 37])
             else:
                 image_embeddings = None
 
-            smplx_params_list = []
             sampled_masks_list = batch["human_mask_list"]
-            _, dense_embeddings = self.prompt_encoder(masks=sampled_masks_list)
-            img_pe = self.prompt_encoder.get_dense_pe(size=dense_embeddings.shape[-2:])
-            smplx_params, scale = self.smpl_head(aggregated_tokens_list, img_pe, dense_embeddings, image_embeddings)
+            sparse_prompt_embeddings, dense_prompt_embeddings = self.prompt_encoder(masks=sampled_masks_list)
+            img_pe = self.prompt_encoder.get_dense_pe(size=dense_prompt_embeddings.shape[-2:])
+            smplx_params, scale = self.smpl_decoder(
+                pred_intrinsics.reshape(B*S, 3, 3), 
+                aggregated_tokens_list, 
+                image_embeddings, 
+                img_pe, 
+                sparse_prompt_embeddings, 
+                dense_prompt_embeddings, 
+                crossperson=False
+            )
             smplx_params = smplx_params.reshape(B, S, -1)
             scale = scale.reshape(B, S, -1)
 
             predictions["smplx_params"] = smplx_params
             predictions["scale"] = scale
+        
 
-        pose_enc_list = self.camera_head(aggregated_tokens_list)
-        predictions["pose_enc"] = pose_enc_list[-1]  # pose encoding of the last iteration
-        predictions["pose_enc_list"] = pose_enc_list
+        aggregated_tokens_list_dpt = aggregated_tokens_list
+        if self.cfg.decoder_enable_mask == True:
+            mask = batch["human_mask_list"].float()
+            patch_h, patch_w = images.shape[-2] // self.aggregator.patch_size, images.shape[-1] // self.aggregator.patch_size
+            # downsample to patch resolution
+            patch_mask = F.interpolate(
+                mask.view(B * S, 1, H, W),
+                size=(patch_h, patch_w),
+                mode="nearest"
+            )  # (B*S, 1, patch_h, patch_w)
+            patch_mask = patch_mask.view(B, S, patch_h * patch_w, 1)
+            patch_start_idx = 6
+            # aggregated_tokens_list:  24 torch.Size([10, 4, 1375, 2048])
+            for layer_idx in self.point_head.intermediate_layer_idx:
+                x = aggregated_tokens_list_dpt[layer_idx][:, :, patch_start_idx:] * patch_mask.to(aggregated_tokens_list_dpt[0].device)
+                aggregated_tokens_list_dpt[layer_idx] = torch.cat((aggregated_tokens_list_dpt[layer_idx][:, :, :patch_start_idx], x), dim=2)
+
+        pointmaps_variant, pointmaps_variant_conf = self.point_head(
+            aggregated_tokens_list_dpt, images, patch_start_idx
+        )
+
+        predictions["pointmaps_variant"] = pointmaps_variant
+        predictions["pointmaps_variant_conf"] = pointmaps_variant_conf
         
         return predictions
 

@@ -6,6 +6,9 @@
 
 import torch
 import torch.nn.functional as F
+from pytorch3d.ops import sample_farthest_points
+
+import os
 
 from dataclasses import dataclass
 from vggt.utils.pose_enc import extri_intri_to_pose_encoding, pose_encoding_to_extri_intri
@@ -31,11 +34,12 @@ class MultitaskLoss(torch.nn.Module):
     - Point loss
     - Tracking loss (not cleaned yet, dirty code is at the bottom of this file)
     """
-    def __init__(self, camera=None, point=None, dynamic=None, densepose=None, smplx=None, track=None, **kwargs):
+    def __init__(self, camera=None, point=None, depth=None, dynamic=None, densepose=None, smplx=None, track=None, **kwargs):
         super().__init__()
         # Loss configuration dictionaries for each task
         self.camera = camera
         self.point = point
+        self.depth = depth
         self.dynamic = dynamic
         self.densepose = densepose
         self.smplx = smplx
@@ -82,6 +86,14 @@ class MultitaskLoss(torch.nn.Module):
         total_loss = total_loss + point_loss
         loss_dict.update(point_loss_dict)
 
+        if "depth" in predictions:
+            depth_loss_dict = compute_depth_loss(predictions, batch, **self.depth)
+            depth_loss = depth_loss_dict["loss_conf_depth"] + depth_loss_dict["loss_reg_depth"]
+            # + depth_loss_dict["loss_grad_depth"]
+            depth_loss = depth_loss * self.depth["weight"]
+            total_loss = total_loss + depth_loss
+            loss_dict.update(depth_loss_dict)
+
         if "pointmaps_invariant" in predictions:
             # Dynamic 3D point reconstruction loss - if dynamic world points are predicted
             dynamic_point_loss_dict = compute_point_dynamic_loss(predictions, batch, **self.dynamic)
@@ -113,12 +125,12 @@ class MultitaskLoss(torch.nn.Module):
                           1 * smplx_loss_dict["loss_smplx_param"] + 
                           1 * smplx_loss_dict["loss_vertices_3d"] +
                           10 * smplx_loss_dict["loss_smplx_transl"] + 
-                          10 * smplx_loss_dict["loss_scale"]
+                          1 * smplx_loss_dict["loss_scale"] 
+                        #   10 * smplx_loss_dict["loss_chamfer"]
                           )
             smplx_loss = smplx_loss * self.smplx["weight"]
             total_loss = total_loss + smplx_loss
             loss_dict.update(smplx_loss_dict)
-
 
         loss_dict["objective"] = total_loss
 
@@ -148,16 +160,28 @@ class MultitaskLoss(torch.nn.Module):
         return loss_dict
 
 def compute_smplx_loss(predictions, batch, smplx_models=None, gamma=1.0, alpha=0.2, eps=1e-6, **kwargs):
+    sampled_idx_list = predictions["sampled_idx_list"]
+    human_mask_list = []
+    for i in range(len(predictions["sampled_idx_list"])):
+        human_mask_list.append(batch["human_mask_list"][i][sampled_idx_list[i]])
+    human_mask_list = torch.stack(human_mask_list, dim=0)  # [B, S, H, W]
+    # human_mask_list: [B, S, H, W] list of length B
+    # valid_smplx_mask: [H, W] have at least 100 human pixels, otherwise we consider the SMPLX parameters in this frame not valid and do not compute loss for it, to avoid noisy supervision from frames where the human is too small or not visible
+    valid_smplx_mask = human_mask_list.sum(dim=[2, 3]) > 100 # (B, S)
     
     # scale loss
     pred_scale_all = predictions["scale"]
     pred_scale = pred_scale_all.mean(dim=1)
     gt_scale = batch["scale"].unsqueeze(-1)
     loss_scale_supervised = F.l1_loss(
-        torch.log(pred_scale.clamp_min(eps)),
-        torch.log(gt_scale.clamp_min(eps)),
+        pred_scale,
+        gt_scale,
     )
     mean_scale_per_batch = pred_scale_all.mean(dim=1, keepdim=True)  # (B,1,1)
+    # valid_smplx_mask:  torch.Size([8, 5])                                                                                                                             
+    # pred_scale_all:  torch.Size([8, 5, 1])                                                                                                                            
+    # pred_scale:  torch.Size([8, 1])                                                                                                                                   
+    # gt_scale:  torch.Size([8, 1]) 
     loss_scale_consistency = F.l1_loss(
         pred_scale_all,
         mean_scale_per_batch.expand_as(pred_scale_all),
@@ -173,9 +197,8 @@ def compute_smplx_loss(predictions, batch, smplx_models=None, gamma=1.0, alpha=0
     # loss_scale = F.l1_loss(torch.log(pred_scale), torch.log(gt_scale), reduction="none") + F.l1_loss(predictions["scale"], predictions["scale"].mean(dim=1, keepdim=True), reduction="none")
 
     pred_smplx_params_145 = predictions["smplx_params"]  # (N, S, 145)
-    gt_smplx_params = batch["smplx_params_world_list"]
+    gt_smplx_params = batch["smplx_params_camera_list"]
     
-    sampled_idx_list = predictions["sampled_idx_list"]
     gt_smplx_params_sampled = []
     for i in range(len(gt_smplx_params)):
         gt_smplx_params_sampled.append(gt_smplx_params[i][sampled_idx_list[i]])
@@ -191,10 +214,16 @@ def compute_smplx_loss(predictions, batch, smplx_models=None, gamma=1.0, alpha=0
 
     # 2. 3D global joints loss, vertices loss
     pred_smplx_params_184 = smplx_params_from145_to184(pred_smplx_params_145.reshape(-1, 145)) # (N*S, 184)
-    pred_joints_3d, pred_vertices_3d = get_smplx_joints(pred_smplx_params_184, "neutral", smplx_models)
-    gt_joints_3d, gt_vertices_3d = get_smplx_joints(gt_smplx_params_184, "neutral", smplx_models)
-    loss_joints_3d = F.l1_loss(pred_joints_3d, gt_joints_3d, reduction="mean")
-    loss_vertices_3d = F.l1_loss(pred_vertices_3d, gt_vertices_3d, reduction="mean")
+    pred_vertices_3d, pred_joints_3d = get_smplx_joints(pred_smplx_params_184, "neutral", smplx_models)
+    gt_vertices_3d, gt_joints_3d = get_smplx_joints(gt_smplx_params_184, "neutral", smplx_models)
+
+    pred_joints_3d = pred_joints_3d.reshape(B, S, -1, 3)
+    gt_joints_3d = gt_joints_3d.reshape(B, S, -1, 3)
+    pred_vertices_3d = pred_vertices_3d.reshape(B, S, -1, 3)
+    gt_vertices_3d = gt_vertices_3d.reshape(B, S, -1, 3)
+
+    loss_joints_3d = F.l1_loss(pred_joints_3d, gt_joints_3d, reduction="none")
+    loss_vertices_3d = F.l1_loss(pred_vertices_3d, gt_vertices_3d, reduction="none")
 
     # 3. 2D joints loss (not implemented yet, need to project 3D joints to 2D using camera parameters)
     pred_pose_encodings = predictions["pose_enc_list"]
@@ -207,8 +236,7 @@ def compute_smplx_loss(predictions, batch, smplx_models=None, gamma=1.0, alpha=0
     # pred_scale:  torch.Size([10, 1])
     pred_extrinsics = pred_extrinsics.detach().clone() # avoid gradient flowing into camera loss when computing joints 2D loss
     pred_extrinsics[:, :, :3, 3] *= pred_scale.unsqueeze(-1)  # Apply scale to translation component
-    pred_joints_3d = pred_joints_3d.reshape(B, S, -1, 3)
-    gt_joints_3d = gt_joints_3d.reshape(B, S, -1, 3)
+    
     # pred_joints_2d = project_points(pred_joints_3d, pred_extrinsics, pred_intrinsics)
     pred_joints_2d = project_points(pred_joints_3d, gt_extrinsics, gt_intrinsics)
     pred_joints_2d_normalized = 2.0 * pred_joints_2d / torch.tensor(image_hw, device=pred_joints_2d.device) - 1.0
@@ -218,17 +246,115 @@ def compute_smplx_loss(predictions, batch, smplx_models=None, gamma=1.0, alpha=0
     loss_joints_2d = F.l1_loss(pred_joints_2d_normalized, gt_joints_2d_normalized, reduction="none")
     loss_joints_2d = check_and_fix_inf_nan(loss_joints_2d, "loss_joints_2d")
 
+    # chamfer distance between predicted human vertices and human depth map multiply scale, to supervise the predicted scale, no gradient for smplx branch
+    # loss_chamfer = compute_chamfer_distance(pred_vertices_3d.detach(), predictions["depth"].detach(), human_mask_list, pred_intrinsics.detach(), predictions["scale"])
+    # print("loss_smplx_param: ", loss_smplx_param.shape)
+    # print("loss_scale: ", loss_scale.shape)
+    # print("loss_joints_3d: ", loss_joints_3d.shape)
+    # print("loss_vertices_3d: ", loss_vertices_3d.shape)
+    # print("loss_joints_2d: ", loss_joints_2d.shape)
+    # print("loss_smplx_transl: ", loss_smplx_transl.shape)
+    # print("loss_chamfer: ", loss_chamfer.shape)
+    # loss_smplx_param:  torch.Size([8, 5, 145])                                                                                                                        
+    # loss_scale:  torch.Size([])                                                                                                                                       
+    # loss_joints_3d:  torch.Size([40, 10475, 3])                                                                                                                       
+    # loss_vertices_3d:  torch.Size([40, 171, 3])                                                                                                                       
+    # loss_joints_2d:  torch.Size([8, 5, 10475, 2])                                                                                                                     
+    # loss_smplx_transl:  torch.Size([8, 5, 3])                                                                                                                         
+    # loss_chamfer:  torch.Size([8, 5])
     loss_dict = {
-        f"loss_smplx_param": loss_smplx_param.mean(),
+        f"loss_smplx_param": (loss_smplx_param * valid_smplx_mask.unsqueeze(-1)).mean(),
         f"loss_scale": loss_scale.mean(),
-        f"loss_joints_3d": loss_joints_3d.mean(),
-        f"loss_vertices_3d": loss_vertices_3d.mean(),
-        f"loss_joints_2d": loss_joints_2d.mean(),
-        f"loss_smplx_transl": loss_smplx_transl.mean(),
+        f"loss_joints_3d": (loss_joints_3d * valid_smplx_mask.unsqueeze(-1).unsqueeze(-1)).mean(),
+        f"loss_vertices_3d": (loss_vertices_3d * valid_smplx_mask.unsqueeze(-1).unsqueeze(-1)).mean(),
+        f"loss_joints_2d": (loss_joints_2d * valid_smplx_mask.unsqueeze(-1).unsqueeze(-1)).mean(),
+        f"loss_smplx_transl": (loss_smplx_transl * valid_smplx_mask.unsqueeze(-1)).mean(),
+        # f"loss_chamfer": (loss_chamfer * valid_smplx_mask).mean(),
     }
 
     return loss_dict
 
+def depth_to_pointcloud(depth, mask, K):
+    """
+    depth: (H, W)
+    mask: (H, W) bool
+    K: (3, 3)
+    return: (N, 3)
+    """
+    device = depth.device
+    H, W = depth.shape
+
+    y, x = torch.meshgrid(
+        torch.arange(H, device=device),
+        torch.arange(W, device=device),
+        indexing='ij'
+    )
+
+    z = depth
+    x = x.float()
+    y = y.float()
+
+    fx, fy = K[0,0], K[1,1]
+    cx, cy = K[0,2], K[1,2]
+
+    X = (x - cx) * z / fx
+    Y = (y - cy) * z / fy
+
+    points = torch.stack([X, Y, z], dim=-1)  # (H, W, 3)
+    points = points[mask > 0]
+
+    return points
+
+
+def chamfer_distance(p1, p2):
+    """
+    p1: (N, 3)
+    p2: (M, 3)
+    """
+    if p1.shape[0] == 0 or p2.shape[0] == 0:
+        return torch.tensor(0.0, device=p1.device)
+    dist = torch.cdist(p1, p2)  # (N, M)
+    cd = dist.min(dim=1)[0].mean() + dist.min(dim=0)[0].mean()
+    return cd
+
+def compute_chamfer_distance(pred_vertices, depth_maps, human_mask_list, K, pred_scale):
+    """
+    pred_vertices: (B, S, V, 3)
+    depth_maps: (B, S, H, W)
+    human_mask_list: (B, S, H, W)
+    K: (B, S, 3, 3)
+    """
+    B, S = depth_maps.shape[:2]
+    pred_vertices = pred_vertices.reshape(-1, *pred_vertices.shape[2:])  # (B*S, V, 3)
+    depth_maps = depth_maps.reshape(-1, *depth_maps.shape[2:-1])
+    human_mask_list = human_mask_list.reshape(-1, *human_mask_list.shape[2:])
+    K = K.reshape(-1, *K.shape[2:])
+    pred_scale = pred_scale.reshape(-1, *pred_scale.shape[2:])
+
+    chamfer_distances = []
+    pred_vertices, _  = sample_farthest_points(pred_vertices, K=1024)
+    # os.makedirs("output", exist_ok=True)
+    for i in range(pred_vertices.shape[0]):
+        verts = pred_vertices[i]  # (V,3)
+        depth = depth_maps[i]
+        mask = human_mask_list[i]
+        
+        # remove 95% percentile of depth values to avoid noisy supervision from far away background points, which can cause the chamfer distance to be very large and make training unstable. This is because the depth maps can be noisy and have outliers, especially in the background regions where there is no human, and these outliers can have very large depth values that can dominate the chamfer distance and cause it to explode. By removing the 95% percentile of depth values, we can mitigate this issue and stabilize training.
+        gt_points = depth_to_pointcloud(depth, mask, K[i])
+        
+        if gt_points.shape[0] == 0:
+            chamfer_distances.append(torch.tensor(0.0, device=pred_vertices.device))
+            continue
+        
+        gt_points = gt_points[gt_points[:, 2] < torch.quantile(gt_points[:, 2], 0.8)]  # remove 95% percentile of depth values
+        cd = chamfer_distance(verts, gt_points * pred_scale[i].unsqueeze(-1))
+        # save verts, gt_points as ply file
+        # save_pcl(f"output/verts_{i}.ply", verts.detach().cpu().numpy())
+        # save_pcl(f"output/gt_points_{i}.ply", gt_points.detach().cpu().numpy())
+        chamfer_distances.append(cd)
+        print("cd: ", cd.item())
+
+    return torch.stack(chamfer_distances, dim=0).reshape(B, S)  # (B*S,)
 
 def compute_densepose_loss_variant(
     predictions, batch, gamma=0.005, alpha=2, gradient_loss_fn = None, min_human_pixels=100, eps=1e-6, **kwargs
@@ -398,6 +524,46 @@ def compute_densepose_loss_invariant(
         "loss_grad_densepose": torch.stack(loss_grad_list).mean(),
     }
 
+def compute_depth_loss(predictions, batch, gamma=1.0, alpha=0.2, gradient_loss_fn = None, valid_range=-1, **kwargs):
+    """
+    Compute depth loss.
+    
+    Args:
+        predictions: Dict containing 'depth' and 'depth_conf'
+        batch: Dict containing ground truth 'depths' and 'point_masks'
+        gamma: Weight for confidence loss
+        alpha: Weight for confidence regularization
+        gradient_loss_fn: Type of gradient loss to apply
+        valid_range: Quantile range for outlier filtering
+    """
+    pred_depth = predictions['depth']
+    pred_depth_conf = predictions['depth_conf']
+
+    gt_depth = batch['depths']
+    gt_depth = check_and_fix_inf_nan(gt_depth, "gt_depth")
+    gt_depth = gt_depth[..., None]              # (B, H, W, 1)
+    gt_depth_mask = batch['point_masks'].clone()   # 3D points derived from depth map, so we use the same mask
+
+    if gt_depth_mask.sum() < 100:
+        # If there are less than 100 valid points, skip this batch
+        dummy_loss = (0.0 * pred_depth).mean()
+        loss_dict = {f"loss_conf_depth": dummy_loss,
+                    f"loss_reg_depth": dummy_loss,
+                    f"loss_grad_depth": dummy_loss,}
+        return loss_dict
+
+    # NOTE: we put conf inside regression_loss so that we can also apply conf loss to the gradient loss in a multi-scale manner
+    # this is hacky, but very easier to implement
+    loss_conf, loss_grad, loss_reg = regression_loss(pred_depth, gt_depth, gt_depth_mask, conf=pred_depth_conf,
+                                             gradient_loss_fn=gradient_loss_fn, gamma=gamma, alpha=alpha, valid_range=valid_range)
+
+    loss_dict = {
+        f"loss_conf_depth": loss_conf,
+        f"loss_reg_depth": loss_reg,    
+        f"loss_grad_depth": loss_grad,
+    }
+
+    return loss_dict
 
 def compute_camera_loss(
     predictions,              # predictions dict, contains pose encodings

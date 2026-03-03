@@ -181,7 +181,7 @@ class Decoder(nn.Module):
         aa_block_size=1,
         qk_norm=True,
         rope_freq=100,
-        init_values=0.01,
+        init_values=0.01
     ):
         super().__init__()
         self.cfg = cfg

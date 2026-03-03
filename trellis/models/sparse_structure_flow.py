@@ -289,13 +289,14 @@ class ModulatedMultiViewCond(nn.Module):
         self.cond_blocks.apply(convert_module_to_f16)
         self.multiview_cond_tokens = nn.Parameter(self.multiview_cond_tokens.data.to(self.dtype))
     
-    def forward(self, aggregated_tokens_list: List, dense_embeddings: torch.Tensor, image_cond: torch.Tensor = None):
+    def forward(self, aggregated_tokens_list: List[torch.Tensor], intermediate_layer_idx=None, patch_start_idx=5) -> torch.Tensor:
+        if intermediate_layer_idx is None:
+            intermediate_layer_idx = self.intermediate_layer_idx
+        
         b, s, d = dense_embeddings.shape[:3]
-        # dense embedding shape:  torch.Size([12, 3, 2048, 37, 37])
-        # b:  12
         # aggregated_tokens_list:  torch.Size([12, 3, 1375, 2048])
 
-        patch_start_idx = 6
+        
         idx = 0
         cond = self.multiview_cond_tokens.repeat(b, 1, 1)
         for layer_idx in self.intermediate_layer_idx:

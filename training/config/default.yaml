@@ -1,7 +1,8 @@
 defaults:
   - default_dataset.yaml
 
-exp_name: exp_17_only_smplx_decoder_fintune_full_smplx_loss_loss_2d_joints_with_gt_camera
+# exp_name: exp_22_vggt_phmr_896to518_w_chamfer
+exp_name: exp_25_cross_attn_geometry_injector
 img_size: 518
 num_workers: 8
 seed_value: 42
@@ -127,9 +128,10 @@ logging:
         - loss_T
         - loss_R
         - loss_FL
-        # - loss_conf_depth
-        # - loss_reg_depth
-        # - loss_grad_depth
+
+        - loss_conf_depth
+        - loss_reg_depth
+        - loss_grad_depth
 
         - loss_conf_point_invariant
         - loss_reg_point_invariant
@@ -149,6 +151,7 @@ logging:
         - loss_vertices_3d
         - loss_joints_2d
         - loss_smplx_transl
+        - loss_chamfer
     val:
       keys_to_log:
         - loss_objective
@@ -156,9 +159,10 @@ logging:
         - loss_T
         - loss_R
         - loss_FL
-        # - loss_conf_depth
-        # - loss_reg_depth
-        # - loss_grad_depth
+        
+        - loss_conf_depth
+        - loss_reg_depth
+        - loss_grad_depth
 
         - loss_conf_point_invariant
         - loss_reg_point_invariant
@@ -178,18 +182,25 @@ logging:
         - loss_vertices_3d
         - loss_joints_2d
         - loss_smplx_transl
+        - loss_chamfer
 
 
 checkpoint:
   save_dir: logs/${exp_name}/ckpts
-  save_freq: 10
+  save_freq: 5
   # resume_checkpoint_path: null
   # dinov2_vitg14_pretrain.pth  dinov2_vitl14_pretrain.pth  vdpm_model.pt
   # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_07_only_variant_densepose_pretrain/ckpts/checkpoint_20.pt
-  resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_12_only_variant_with_smplx_no_vertices_loss_plus_2d_loss/ckpts/checkpoint_105.pt
+
+  # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_12_only_variant_with_smplx_no_vertices_loss_plus_2d_loss/ckpts/checkpoint_105.pt
+
   # resume_checkpoint_path: /vast/home/b/boaoshi/.cache/torch/hub/checkpoints/vdpm_model.pt
   # resume_checkpoint_path: /home/boaoshi/vggt/training/logs/exp006/ckpts/checkpoint_100.pt
   # resume_checkpoint_path: /home/boaoshi/vggt/training/logs/exp002/ckpts/checkpoint_100.pt
+  resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/pretrained_model/vggt/model.pt
+  # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_21_vggt_phmr_896to518/ckpts/checkpoint_40.pt
+  # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_21_vggt_phmr_896to518/ckpts/checkpoint_60.pt
+  # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_19_VGGT_backbone_phmr_decoder/ckpts/checkpoint_40.pt
   strict: False
 
 
@@ -202,6 +213,10 @@ loss:
   point: 
     weight: 1.0
     gradient_loss_fn: "normal" 
+    valid_range: 0.98
+  depth:
+    weight: 1.0
+    gradient_loss_fn: "gradient" 
     valid_range: 0.98
   # dynamic:
   #   weight: 1.0
@@ -230,9 +245,10 @@ optim:
       - "*aggregator*"  # example, freeze the aggregator
       - "*camera_head*"
       - "*point_head*"
-      # - "*depth_head*"
+      - "*depth_head*"
       - "*image_encoder*"
-      - "*prompt_encoder*"
+      # - "*prompt_encoder*"
+      # - "*cam_encoder*"
 
   amp:
     enabled: True
@@ -243,9 +259,9 @@ optim:
       - module_name: ["aggregator"]
         max_norm: 1.0   # feel free to reduce this if you see instabilities
         norm_type: 2
-      # - module_name: ["depth"]
-      #   max_norm: 1.0   # feel free to reduce this if you see instabilities
-      #   norm_type: 2
+      - module_name: ["depth"]
+        max_norm: 1.0   # feel free to reduce this if you see instabilities
+        norm_type: 2
       - module_name: ["camera"]
         max_norm: 1.0   # feel free to reduce this if you see instabilities
         norm_type: 2
@@ -261,16 +277,18 @@ optim:
       - module_name: ["prompt"]
         max_norm: 1.0
         norm_type: 2
-      - module_name: ["smpl"]
+      - module_name: ["smpl_decoder"]
+        max_norm: 5.0
+        norm_type: 2
+      - module_name: ["image_encoder"]
         max_norm: 1.0
         norm_type: 2
-      # - module_name: ["cond"]
-      #   max_norm: 1.0
-      #   norm_type: 2
-
-      # - module_name: ["twoway"]
-      #   max_norm: 1.0
-      #   norm_type: 2
+      - module_name: ["cam_encoder"]
+        max_norm: 1.0
+        norm_type: 2
+      - module_name: ["geometry_injector"]
+        max_norm: 1.0
+        norm_type: 2
   options:
     lr:
       # - scheduler:
@@ -307,26 +325,29 @@ optim:
 max_epochs: 5000
 
 model:
-  _target_: vggt.dpm.model.VDPM
+  # _target_: vggt.dpm.model.VDPM
+  _target_: vggt.models.vggt.VGGT
   cfg:
     name: dpm-video
     pretrained: ~/.cache/torch/hub/checkpoints/vdpm_model.pt
     # pretrained: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_08_only_variant_densepose_pretrain/ckpts/checkpoint_10.pt
     # pretrained: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_07_only_variant_densepose_pretrain/ckpts/checkpoint_20.pt
     decoder_depth: 4
-    enable_densepose: True
+    enable_densepose: False
     enable_smplx: True
     enable_invariant_pointmap: False
+    decoder_enable_mask: False
 
     smplx_cfg:
       BACKBONE: 'dinov2_vitl14'
-      IMG_SIZE: 518
+      IMG_SIZE: 896
       PATCH_SIZE: 14
       EMBED_DIM: 1024
       MLP_DIM: 1024
-      DECODER_DEPTH: 5
+      DECODER_DEPTH: 4
+      GEOMETRY_DEPTH: 4
       REGRESSOR_DEPTH: 2
-      TRANSFORMER: 'twoway'
+      TRANSFORMER: 'cross-person'
       PROMPT_TYPE: 'prompt'
       TRANSL: 'root'
       MASK_PROMPT: True

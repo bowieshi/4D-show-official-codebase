@@ -1,221 +1,428 @@
-densepose_head.norm.weight                                   (2048,)              2048
-densepose_head.norm.bias                                     (2048,)              2048
-densepose_head.projects.0.weight                             (256, 2048, 1, 1)    524288
-densepose_head.projects.0.bias                               (256,)               256
-densepose_head.projects.1.weight                             (512, 2048, 1, 1)    1048576
-densepose_head.projects.1.bias                               (512,)               512
-densepose_head.projects.2.weight                             (1024, 2048, 1, 1)   2097152
-densepose_head.projects.2.bias                               (1024,)              1024
-densepose_head.projects.3.weight                             (1024, 2048, 1, 1)   2097152
-densepose_head.projects.3.bias                               (1024,)              1024
-densepose_head.resize_layers.0.weight                        (256, 256, 4, 4)     1048576
-densepose_head.resize_layers.0.bias                          (256,)               256
-densepose_head.resize_layers.1.weight                        (512, 512, 2, 2)     1048576
-densepose_head.resize_layers.1.bias                          (512,)               512
-densepose_head.resize_layers.3.weight                        (1024, 1024, 3, 3)   9437184
-densepose_head.resize_layers.3.bias                          (1024,)              1024
-densepose_head.scratch.layer1_rn.weight                      (256, 256, 3, 3)     589824
-densepose_head.scratch.layer2_rn.weight                      (256, 512, 3, 3)     1179648
-densepose_head.scratch.layer3_rn.weight                      (256, 1024, 3, 3)    2359296
-densepose_head.scratch.layer4_rn.weight                      (256, 1024, 3, 3)    2359296
-densepose_head.scratch.refinenet1.out_conv.weight            (256, 256, 1, 1)     65536
-densepose_head.scratch.refinenet1.out_conv.bias              (256,)               256
-densepose_head.scratch.refinenet1.resConfUnit1.conv1.weight  (256, 256, 3, 3)     589824
-densepose_head.scratch.refinenet1.resConfUnit1.conv1.bias    (256,)               256
-densepose_head.scratch.refinenet1.resConfUnit1.conv2.weight  (256, 256, 3, 3)     589824
-densepose_head.scratch.refinenet1.resConfUnit1.conv2.bias    (256,)               256
-densepose_head.scratch.refinenet1.resConfUnit2.conv1.weight  (256, 256, 3, 3)     589824
-densepose_head.scratch.refinenet1.resConfUnit2.conv1.bias    (256,)               256
-densepose_head.scratch.refinenet1.resConfUnit2.conv2.weight  (256, 256, 3, 3)     589824
-densepose_head.scratch.refinenet1.resConfUnit2.conv2.bias    (256,)               256
-densepose_head.scratch.refinenet2.out_conv.weight            (256, 256, 1, 1)     65536
-densepose_head.scratch.refinenet2.out_conv.bias              (256,)               256
-densepose_head.scratch.refinenet2.resConfUnit1.conv1.weight  (256, 256, 3, 3)     589824
-densepose_head.scratch.refinenet2.resConfUnit1.conv1.bias    (256,)               256
-densepose_head.scratch.refinenet2.resConfUnit1.conv2.weight  (256, 256, 3, 3)     589824
-densepose_head.scratch.refinenet2.resConfUnit1.conv2.bias    (256,)               256
-densepose_head.scratch.refinenet2.resConfUnit2.conv1.weight  (256, 256, 3, 3)     589824
-densepose_head.scratch.refinenet2.resConfUnit2.conv1.bias    (256,)               256
-densepose_head.scratch.refinenet2.resConfUnit2.conv2.weight  (256, 256, 3, 3)     589824
-densepose_head.scratch.refinenet2.resConfUnit2.conv2.bias    (256,)               256
-densepose_head.scratch.refinenet3.out_conv.weight            (256, 256, 1, 1)     65536
-densepose_head.scratch.refinenet3.out_conv.bias              (256,)               256
-densepose_head.scratch.refinenet3.resConfUnit1.conv1.weight  (256, 256, 3, 3)     589824
-densepose_head.scratch.refinenet3.resConfUnit1.conv1.bias    (256,)               256
-densepose_head.scratch.refinenet3.resConfUnit1.conv2.weight  (256, 256, 3, 3)     589824
-densepose_head.scratch.refinenet3.resConfUnit1.conv2.bias    (256,)               256
-densepose_head.scratch.refinenet3.resConfUnit2.conv1.weight  (256, 256, 3, 3)     589824
-densepose_head.scratch.refinenet3.resConfUnit2.conv1.bias    (256,)               256
-densepose_head.scratch.refinenet3.resConfUnit2.conv2.weight  (256, 256, 3, 3)     589824
-densepose_head.scratch.refinenet3.resConfUnit2.conv2.bias    (256,)               256
-densepose_head.scratch.refinenet4.out_conv.weight            (256, 256, 1, 1)     65536
-densepose_head.scratch.refinenet4.out_conv.bias              (256,)               256
-densepose_head.scratch.refinenet4.resConfUnit2.conv1.weight  (256, 256, 3, 3)     589824
-densepose_head.scratch.refinenet4.resConfUnit2.conv1.bias    (256,)               256
-densepose_head.scratch.refinenet4.resConfUnit2.conv2.weight  (256, 256, 3, 3)     589824
-densepose_head.scratch.refinenet4.resConfUnit2.conv2.bias    (256,)               256
-densepose_head.scratch.output_conv1.weight                   (128, 256, 3, 3)     294912
-densepose_head.scratch.output_conv1.bias                     (128,)               128
-densepose_head.scratch.output_conv2.0.weight                 (32, 128, 3, 3)      36864
-densepose_head.scratch.output_conv2.0.bias                   (32,)                32
-densepose_head.scratch.output_conv2.2.weight                 (4, 32, 1, 1)        128
-densepose_head.scratch.output_conv2.2.bias                   (4,)                 4
-smpl_head.transformer.layers.0.self_attn.q_proj.weight       (512, 1024)          524288
-smpl_head.transformer.layers.0.self_attn.q_proj.bias         (512,)               512
-smpl_head.transformer.layers.0.self_attn.k_proj.weight       (512, 1024)          524288
-smpl_head.transformer.layers.0.self_attn.k_proj.bias         (512,)               512
-smpl_head.transformer.layers.0.self_attn.v_proj.weight       (512, 1024)          524288
-smpl_head.transformer.layers.0.self_attn.v_proj.bias         (512,)               512
-smpl_head.transformer.layers.0.self_attn.out_proj.weight     (1024, 512)          524288
-smpl_head.transformer.layers.0.self_attn.out_proj.bias       (1024,)              1024
-smpl_head.transformer.layers.0.norm1.weight                  (1024,)              1024
-smpl_head.transformer.layers.0.norm1.bias                    (1024,)              1024
-smpl_head.transformer.layers.0.cross_attn_token_to_image.q_proj.weight (512, 1024)          524288
-smpl_head.transformer.layers.0.cross_attn_token_to_image.q_proj.bias (512,)               512
-smpl_head.transformer.layers.0.cross_attn_token_to_image.k_proj.weight (512, 1024)          524288
-smpl_head.transformer.layers.0.cross_attn_token_to_image.k_proj.bias (512,)               512
-smpl_head.transformer.layers.0.cross_attn_token_to_image.v_proj.weight (512, 1024)          524288
-smpl_head.transformer.layers.0.cross_attn_token_to_image.v_proj.bias (512,)               512
-smpl_head.transformer.layers.0.cross_attn_token_to_image.out_proj.weight (1024, 512)          524288
-smpl_head.transformer.layers.0.cross_attn_token_to_image.out_proj.bias (1024,)              1024
-smpl_head.transformer.layers.0.norm2.weight                  (1024,)              1024
-smpl_head.transformer.layers.0.norm2.bias                    (1024,)              1024
-smpl_head.transformer.layers.0.mlp.lin1.weight               (1024, 1024)         1048576
-smpl_head.transformer.layers.0.mlp.lin1.bias                 (1024,)              1024
-smpl_head.transformer.layers.0.mlp.lin2.weight               (1024, 1024)         1048576
-smpl_head.transformer.layers.0.mlp.lin2.bias                 (1024,)              1024
-smpl_head.transformer.layers.0.norm3.weight                  (1024,)              1024
-smpl_head.transformer.layers.0.norm3.bias                    (1024,)              1024
-smpl_head.transformer.layers.1.self_attn.q_proj.weight       (512, 1024)          524288
-smpl_head.transformer.layers.1.self_attn.q_proj.bias         (512,)               512
-smpl_head.transformer.layers.1.self_attn.k_proj.weight       (512, 1024)          524288
-smpl_head.transformer.layers.1.self_attn.k_proj.bias         (512,)               512
-smpl_head.transformer.layers.1.self_attn.v_proj.weight       (512, 1024)          524288
-smpl_head.transformer.layers.1.self_attn.v_proj.bias         (512,)               512
-smpl_head.transformer.layers.1.self_attn.out_proj.weight     (1024, 512)          524288
-smpl_head.transformer.layers.1.self_attn.out_proj.bias       (1024,)              1024
-smpl_head.transformer.layers.1.norm1.weight                  (1024,)              1024
-smpl_head.transformer.layers.1.norm1.bias                    (1024,)              1024
-smpl_head.transformer.layers.1.cross_attn_token_to_image.q_proj.weight (512, 1024)          524288
-smpl_head.transformer.layers.1.cross_attn_token_to_image.q_proj.bias (512,)               512
-smpl_head.transformer.layers.1.cross_attn_token_to_image.k_proj.weight (512, 1024)          524288
-smpl_head.transformer.layers.1.cross_attn_token_to_image.k_proj.bias (512,)               512
-smpl_head.transformer.layers.1.cross_attn_token_to_image.v_proj.weight (512, 1024)          524288
-smpl_head.transformer.layers.1.cross_attn_token_to_image.v_proj.bias (512,)               512
-smpl_head.transformer.layers.1.cross_attn_token_to_image.out_proj.weight (1024, 512)          524288
-smpl_head.transformer.layers.1.cross_attn_token_to_image.out_proj.bias (1024,)              1024
-smpl_head.transformer.layers.1.norm2.weight                  (1024,)              1024
-smpl_head.transformer.layers.1.norm2.bias                    (1024,)              1024
-smpl_head.transformer.layers.1.mlp.lin1.weight               (1024, 1024)         1048576
-smpl_head.transformer.layers.1.mlp.lin1.bias                 (1024,)              1024
-smpl_head.transformer.layers.1.mlp.lin2.weight               (1024, 1024)         1048576
-smpl_head.transformer.layers.1.mlp.lin2.bias                 (1024,)              1024
-smpl_head.transformer.layers.1.norm3.weight                  (1024,)              1024
-smpl_head.transformer.layers.1.norm3.bias                    (1024,)              1024
-smpl_head.transformer.layers.2.self_attn.q_proj.weight       (512, 1024)          524288
-smpl_head.transformer.layers.2.self_attn.q_proj.bias         (512,)               512
-smpl_head.transformer.layers.2.self_attn.k_proj.weight       (512, 1024)          524288
-smpl_head.transformer.layers.2.self_attn.k_proj.bias         (512,)               512
-smpl_head.transformer.layers.2.self_attn.v_proj.weight       (512, 1024)          524288
-smpl_head.transformer.layers.2.self_attn.v_proj.bias         (512,)               512
-smpl_head.transformer.layers.2.self_attn.out_proj.weight     (1024, 512)          524288
-smpl_head.transformer.layers.2.self_attn.out_proj.bias       (1024,)              1024
-smpl_head.transformer.layers.2.norm1.weight                  (1024,)              1024
-smpl_head.transformer.layers.2.norm1.bias                    (1024,)              1024
-smpl_head.transformer.layers.2.cross_attn_token_to_image.q_proj.weight (512, 1024)          524288
-smpl_head.transformer.layers.2.cross_attn_token_to_image.q_proj.bias (512,)               512
-smpl_head.transformer.layers.2.cross_attn_token_to_image.k_proj.weight (512, 1024)          524288
-smpl_head.transformer.layers.2.cross_attn_token_to_image.k_proj.bias (512,)               512
-smpl_head.transformer.layers.2.cross_attn_token_to_image.v_proj.weight (512, 1024)          524288
-smpl_head.transformer.layers.2.cross_attn_token_to_image.v_proj.bias (512,)               512
-smpl_head.transformer.layers.2.cross_attn_token_to_image.out_proj.weight (1024, 512)          524288
-smpl_head.transformer.layers.2.cross_attn_token_to_image.out_proj.bias (1024,)              1024
-smpl_head.transformer.layers.2.norm2.weight                  (1024,)              1024
-smpl_head.transformer.layers.2.norm2.bias                    (1024,)              1024
-smpl_head.transformer.layers.2.mlp.lin1.weight               (1024, 1024)         1048576
-smpl_head.transformer.layers.2.mlp.lin1.bias                 (1024,)              1024
-smpl_head.transformer.layers.2.mlp.lin2.weight               (1024, 1024)         1048576
-smpl_head.transformer.layers.2.mlp.lin2.bias                 (1024,)              1024
-smpl_head.transformer.layers.2.norm3.weight                  (1024,)              1024
-smpl_head.transformer.layers.2.norm3.bias                    (1024,)              1024
-smpl_head.transformer.layers.3.self_attn.q_proj.weight       (512, 1024)          524288
-smpl_head.transformer.layers.3.self_attn.q_proj.bias         (512,)               512
-smpl_head.transformer.layers.3.self_attn.k_proj.weight       (512, 1024)          524288
-smpl_head.transformer.layers.3.self_attn.k_proj.bias         (512,)               512
-smpl_head.transformer.layers.3.self_attn.v_proj.weight       (512, 1024)          524288
-smpl_head.transformer.layers.3.self_attn.v_proj.bias         (512,)               512
-smpl_head.transformer.layers.3.self_attn.out_proj.weight     (1024, 512)          524288
-smpl_head.transformer.layers.3.self_attn.out_proj.bias       (1024,)              1024
-smpl_head.transformer.layers.3.norm1.weight                  (1024,)              1024
-smpl_head.transformer.layers.3.norm1.bias                    (1024,)              1024
-smpl_head.transformer.layers.3.cross_attn_token_to_image.q_proj.weight (512, 1024)          524288
-smpl_head.transformer.layers.3.cross_attn_token_to_image.q_proj.bias (512,)               512
-smpl_head.transformer.layers.3.cross_attn_token_to_image.k_proj.weight (512, 1024)          524288
-smpl_head.transformer.layers.3.cross_attn_token_to_image.k_proj.bias (512,)               512
-smpl_head.transformer.layers.3.cross_attn_token_to_image.v_proj.weight (512, 1024)          524288
-smpl_head.transformer.layers.3.cross_attn_token_to_image.v_proj.bias (512,)               512
-smpl_head.transformer.layers.3.cross_attn_token_to_image.out_proj.weight (1024, 512)          524288
-smpl_head.transformer.layers.3.cross_attn_token_to_image.out_proj.bias (1024,)              1024
-smpl_head.transformer.layers.3.norm2.weight                  (1024,)              1024
-smpl_head.transformer.layers.3.norm2.bias                    (1024,)              1024
-smpl_head.transformer.layers.3.mlp.lin1.weight               (1024, 1024)         1048576
-smpl_head.transformer.layers.3.mlp.lin1.bias                 (1024,)              1024
-smpl_head.transformer.layers.3.mlp.lin2.weight               (1024, 1024)         1048576
-smpl_head.transformer.layers.3.mlp.lin2.bias                 (1024,)              1024
-smpl_head.transformer.layers.3.norm3.weight                  (1024,)              1024
-smpl_head.transformer.layers.3.norm3.bias                    (1024,)              1024
-smpl_head.transformer.layers.4.self_attn.q_proj.weight       (512, 1024)          524288
-smpl_head.transformer.layers.4.self_attn.q_proj.bias         (512,)               512
-smpl_head.transformer.layers.4.self_attn.k_proj.weight       (512, 1024)          524288
-smpl_head.transformer.layers.4.self_attn.k_proj.bias         (512,)               512
-smpl_head.transformer.layers.4.self_attn.v_proj.weight       (512, 1024)          524288
-smpl_head.transformer.layers.4.self_attn.v_proj.bias         (512,)               512
-smpl_head.transformer.layers.4.self_attn.out_proj.weight     (1024, 512)          524288
-smpl_head.transformer.layers.4.self_attn.out_proj.bias       (1024,)              1024
-smpl_head.transformer.layers.4.norm1.weight                  (1024,)              1024
-smpl_head.transformer.layers.4.norm1.bias                    (1024,)              1024
-smpl_head.transformer.layers.4.cross_attn_token_to_image.q_proj.weight (512, 1024)          524288
-smpl_head.transformer.layers.4.cross_attn_token_to_image.q_proj.bias (512,)               512
-smpl_head.transformer.layers.4.cross_attn_token_to_image.k_proj.weight (512, 1024)          524288
-smpl_head.transformer.layers.4.cross_attn_token_to_image.k_proj.bias (512,)               512
-smpl_head.transformer.layers.4.cross_attn_token_to_image.v_proj.weight (512, 1024)          524288
-smpl_head.transformer.layers.4.cross_attn_token_to_image.v_proj.bias (512,)               512
-smpl_head.transformer.layers.4.cross_attn_token_to_image.out_proj.weight (1024, 512)          524288
-smpl_head.transformer.layers.4.cross_attn_token_to_image.out_proj.bias (1024,)              1024
-smpl_head.transformer.layers.4.norm2.weight                  (1024,)              1024
-smpl_head.transformer.layers.4.norm2.bias                    (1024,)              1024
-smpl_head.transformer.layers.4.mlp.lin1.weight               (1024, 1024)         1048576
-smpl_head.transformer.layers.4.mlp.lin1.bias                 (1024,)              1024
-smpl_head.transformer.layers.4.mlp.lin2.weight               (1024, 1024)         1048576
-smpl_head.transformer.layers.4.mlp.lin2.bias                 (1024,)              1024
-smpl_head.transformer.layers.4.norm3.weight                  (1024,)              1024
-smpl_head.transformer.layers.4.norm3.bias                    (1024,)              1024
-smpl_head.transformer.final_attn_token_to_image.q_proj.weight (512, 1024)          524288
-smpl_head.transformer.final_attn_token_to_image.q_proj.bias  (512,)               512
-smpl_head.transformer.final_attn_token_to_image.k_proj.weight (512, 1024)          524288
-smpl_head.transformer.final_attn_token_to_image.k_proj.bias  (512,)               512
-smpl_head.transformer.final_attn_token_to_image.v_proj.weight (512, 1024)          524288
-smpl_head.transformer.final_attn_token_to_image.v_proj.bias  (512,)               512
-smpl_head.transformer.final_attn_token_to_image.out_proj.weight (1024, 512)          524288
-smpl_head.transformer.final_attn_token_to_image.out_proj.bias (1024,)              1024
-smpl_head.transformer.norm_final_attn.weight                 (1024,)              1024
-smpl_head.transformer.norm_final_attn.bias                   (1024,)              1024
-smpl_head.smpl_token.weight                                  (2, 1024)            2048
-smpl_head.adaptor.weight                                     (1024, 2048)         2097152
-smpl_head.adaptor.bias                                       (1024,)              1024
-smpl_head.pose_head.layers.0.weight                          (1024, 1024)         1048576
-smpl_head.pose_head.layers.0.bias                            (1024,)              1024
-smpl_head.pose_head.layers.1.weight                          (132, 1024)          135168
-smpl_head.pose_head.layers.1.bias                            (132,)               132
-smpl_head.transl_head.layers.0.weight                        (1024, 1024)         1048576
-smpl_head.transl_head.layers.0.bias                          (1024,)              1024
-smpl_head.transl_head.layers.1.weight                        (3, 1024)            3072
-smpl_head.transl_head.layers.1.bias                          (3,)                 3
-smpl_head.scale_head.layers.0.weight                         (1024, 1024)         1048576
-smpl_head.scale_head.layers.0.bias                           (1024,)              1024
-smpl_head.scale_head.layers.1.weight                         (1, 1024)            1024
-smpl_head.scale_head.layers.1.bias                           (1,)                 1
-smpl_head.shape_head.layers.0.weight                         (1024, 1024)         1048576
-smpl_head.shape_head.layers.0.bias                           (1024,)              1024
-smpl_head.shape_head.layers.1.weight                         (10, 1024)           10240
-smpl_head.shape_head.layers.1.bias                           (10,)                10
+prompt_encoder.point_embeddings.0.weight                     (1, 1024)            1024
+prompt_encoder.point_embeddings.1.weight                     (1, 1024)            1024
+prompt_encoder.not_embeddings.weight                         (1, 1024)            1024
+prompt_encoder.mask_downscaling.0.weight                     (4, 1, 2, 2)         16
+prompt_encoder.mask_downscaling.0.bias                       (4,)                 4
+prompt_encoder.mask_downscaling.1.weight                     (4,)                 4
+prompt_encoder.mask_downscaling.1.bias                       (4,)                 4
+prompt_encoder.mask_downscaling.3.weight                     (16, 4, 2, 2)        256
+prompt_encoder.mask_downscaling.3.bias                       (16,)                16
+prompt_encoder.mask_downscaling.4.weight                     (16,)                16
+prompt_encoder.mask_downscaling.4.bias                       (16,)                16
+prompt_encoder.mask_downscaling.6.weight                     (1024, 16, 1, 1)     16384
+prompt_encoder.mask_downscaling.6.bias                       (1024,)              1024
+prompt_encoder.no_mask_embed.weight                          (1, 1024)            1024
+smpl_decoder.transformer.layers.0.self_attn.q_proj.weight    (512, 1024)          524288
+smpl_decoder.transformer.layers.0.self_attn.q_proj.bias      (512,)               512
+smpl_decoder.transformer.layers.0.self_attn.k_proj.weight    (512, 1024)          524288
+smpl_decoder.transformer.layers.0.self_attn.k_proj.bias      (512,)               512
+smpl_decoder.transformer.layers.0.self_attn.v_proj.weight    (512, 1024)          524288
+smpl_decoder.transformer.layers.0.self_attn.v_proj.bias      (512,)               512
+smpl_decoder.transformer.layers.0.self_attn.out_proj.weight  (1024, 512)          524288
+smpl_decoder.transformer.layers.0.self_attn.out_proj.bias    (1024,)              1024
+smpl_decoder.transformer.layers.0.norm1.weight               (1024,)              1024
+smpl_decoder.transformer.layers.0.norm1.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.0.cross_person_attn.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.0.cross_person_attn.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers.0.cross_person_attn.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.0.cross_person_attn.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers.0.cross_person_attn.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.0.cross_person_attn.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers.0.cross_person_attn.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers.0.cross_person_attn.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers.0.norm2.weight               (1024,)              1024
+smpl_decoder.transformer.layers.0.norm2.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.0.cross_attn_token_to_image.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.0.cross_attn_token_to_image.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers.0.cross_attn_token_to_image.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.0.cross_attn_token_to_image.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers.0.cross_attn_token_to_image.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.0.cross_attn_token_to_image.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers.0.cross_attn_token_to_image.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers.0.cross_attn_token_to_image.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers.0.norm3.weight               (1024,)              1024
+smpl_decoder.transformer.layers.0.norm3.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.0.mlp.lin1.weight            (1024, 1024)         1048576
+smpl_decoder.transformer.layers.0.mlp.lin1.bias              (1024,)              1024
+smpl_decoder.transformer.layers.0.mlp.lin2.weight            (1024, 1024)         1048576
+smpl_decoder.transformer.layers.0.mlp.lin2.bias              (1024,)              1024
+smpl_decoder.transformer.layers.0.norm4.weight               (1024,)              1024
+smpl_decoder.transformer.layers.0.norm4.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.0.norm5.weight               (1024,)              1024
+smpl_decoder.transformer.layers.0.norm5.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.0.cross_attn_image_to_token.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.0.cross_attn_image_to_token.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers.0.cross_attn_image_to_token.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.0.cross_attn_image_to_token.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers.0.cross_attn_image_to_token.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.0.cross_attn_image_to_token.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers.0.cross_attn_image_to_token.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers.0.cross_attn_image_to_token.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers.1.self_attn.q_proj.weight    (512, 1024)          524288
+smpl_decoder.transformer.layers.1.self_attn.q_proj.bias      (512,)               512
+smpl_decoder.transformer.layers.1.self_attn.k_proj.weight    (512, 1024)          524288
+smpl_decoder.transformer.layers.1.self_attn.k_proj.bias      (512,)               512
+smpl_decoder.transformer.layers.1.self_attn.v_proj.weight    (512, 1024)          524288
+smpl_decoder.transformer.layers.1.self_attn.v_proj.bias      (512,)               512
+smpl_decoder.transformer.layers.1.self_attn.out_proj.weight  (1024, 512)          524288
+smpl_decoder.transformer.layers.1.self_attn.out_proj.bias    (1024,)              1024
+smpl_decoder.transformer.layers.1.norm1.weight               (1024,)              1024
+smpl_decoder.transformer.layers.1.norm1.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.1.cross_person_attn.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.1.cross_person_attn.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers.1.cross_person_attn.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.1.cross_person_attn.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers.1.cross_person_attn.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.1.cross_person_attn.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers.1.cross_person_attn.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers.1.cross_person_attn.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers.1.norm2.weight               (1024,)              1024
+smpl_decoder.transformer.layers.1.norm2.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.1.cross_attn_token_to_image.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.1.cross_attn_token_to_image.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers.1.cross_attn_token_to_image.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.1.cross_attn_token_to_image.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers.1.cross_attn_token_to_image.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.1.cross_attn_token_to_image.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers.1.cross_attn_token_to_image.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers.1.cross_attn_token_to_image.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers.1.norm3.weight               (1024,)              1024
+smpl_decoder.transformer.layers.1.norm3.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.1.mlp.lin1.weight            (1024, 1024)         1048576
+smpl_decoder.transformer.layers.1.mlp.lin1.bias              (1024,)              1024
+smpl_decoder.transformer.layers.1.mlp.lin2.weight            (1024, 1024)         1048576
+smpl_decoder.transformer.layers.1.mlp.lin2.bias              (1024,)              1024
+smpl_decoder.transformer.layers.1.norm4.weight               (1024,)              1024
+smpl_decoder.transformer.layers.1.norm4.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.1.norm5.weight               (1024,)              1024
+smpl_decoder.transformer.layers.1.norm5.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.1.cross_attn_image_to_token.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.1.cross_attn_image_to_token.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers.1.cross_attn_image_to_token.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.1.cross_attn_image_to_token.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers.1.cross_attn_image_to_token.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.1.cross_attn_image_to_token.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers.1.cross_attn_image_to_token.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers.1.cross_attn_image_to_token.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers.2.self_attn.q_proj.weight    (512, 1024)          524288
+smpl_decoder.transformer.layers.2.self_attn.q_proj.bias      (512,)               512
+smpl_decoder.transformer.layers.2.self_attn.k_proj.weight    (512, 1024)          524288
+smpl_decoder.transformer.layers.2.self_attn.k_proj.bias      (512,)               512
+smpl_decoder.transformer.layers.2.self_attn.v_proj.weight    (512, 1024)          524288
+smpl_decoder.transformer.layers.2.self_attn.v_proj.bias      (512,)               512
+smpl_decoder.transformer.layers.2.self_attn.out_proj.weight  (1024, 512)          524288
+smpl_decoder.transformer.layers.2.self_attn.out_proj.bias    (1024,)              1024
+smpl_decoder.transformer.layers.2.norm1.weight               (1024,)              1024
+smpl_decoder.transformer.layers.2.norm1.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.2.cross_person_attn.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.2.cross_person_attn.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers.2.cross_person_attn.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.2.cross_person_attn.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers.2.cross_person_attn.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.2.cross_person_attn.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers.2.cross_person_attn.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers.2.cross_person_attn.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers.2.norm2.weight               (1024,)              1024
+smpl_decoder.transformer.layers.2.norm2.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.2.cross_attn_token_to_image.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.2.cross_attn_token_to_image.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers.2.cross_attn_token_to_image.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.2.cross_attn_token_to_image.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers.2.cross_attn_token_to_image.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.2.cross_attn_token_to_image.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers.2.cross_attn_token_to_image.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers.2.cross_attn_token_to_image.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers.2.norm3.weight               (1024,)              1024
+smpl_decoder.transformer.layers.2.norm3.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.2.mlp.lin1.weight            (1024, 1024)         1048576
+smpl_decoder.transformer.layers.2.mlp.lin1.bias              (1024,)              1024
+smpl_decoder.transformer.layers.2.mlp.lin2.weight            (1024, 1024)         1048576
+smpl_decoder.transformer.layers.2.mlp.lin2.bias              (1024,)              1024
+smpl_decoder.transformer.layers.2.norm4.weight               (1024,)              1024
+smpl_decoder.transformer.layers.2.norm4.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.2.norm5.weight               (1024,)              1024
+smpl_decoder.transformer.layers.2.norm5.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.2.cross_attn_image_to_token.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.2.cross_attn_image_to_token.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers.2.cross_attn_image_to_token.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.2.cross_attn_image_to_token.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers.2.cross_attn_image_to_token.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.2.cross_attn_image_to_token.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers.2.cross_attn_image_to_token.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers.2.cross_attn_image_to_token.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers.3.self_attn.q_proj.weight    (512, 1024)          524288
+smpl_decoder.transformer.layers.3.self_attn.q_proj.bias      (512,)               512
+smpl_decoder.transformer.layers.3.self_attn.k_proj.weight    (512, 1024)          524288
+smpl_decoder.transformer.layers.3.self_attn.k_proj.bias      (512,)               512
+smpl_decoder.transformer.layers.3.self_attn.v_proj.weight    (512, 1024)          524288
+smpl_decoder.transformer.layers.3.self_attn.v_proj.bias      (512,)               512
+smpl_decoder.transformer.layers.3.self_attn.out_proj.weight  (1024, 512)          524288
+smpl_decoder.transformer.layers.3.self_attn.out_proj.bias    (1024,)              1024
+smpl_decoder.transformer.layers.3.norm1.weight               (1024,)              1024
+smpl_decoder.transformer.layers.3.norm1.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.3.cross_person_attn.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.3.cross_person_attn.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers.3.cross_person_attn.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.3.cross_person_attn.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers.3.cross_person_attn.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.3.cross_person_attn.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers.3.cross_person_attn.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers.3.cross_person_attn.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers.3.norm2.weight               (1024,)              1024
+smpl_decoder.transformer.layers.3.norm2.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.3.cross_attn_token_to_image.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.3.cross_attn_token_to_image.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers.3.cross_attn_token_to_image.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.3.cross_attn_token_to_image.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers.3.cross_attn_token_to_image.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.3.cross_attn_token_to_image.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers.3.cross_attn_token_to_image.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers.3.cross_attn_token_to_image.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers.3.norm3.weight               (1024,)              1024
+smpl_decoder.transformer.layers.3.norm3.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.3.mlp.lin1.weight            (1024, 1024)         1048576
+smpl_decoder.transformer.layers.3.mlp.lin1.bias              (1024,)              1024
+smpl_decoder.transformer.layers.3.mlp.lin2.weight            (1024, 1024)         1048576
+smpl_decoder.transformer.layers.3.mlp.lin2.bias              (1024,)              1024
+smpl_decoder.transformer.layers.3.norm4.weight               (1024,)              1024
+smpl_decoder.transformer.layers.3.norm4.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.3.norm5.weight               (1024,)              1024
+smpl_decoder.transformer.layers.3.norm5.bias                 (1024,)              1024
+smpl_decoder.transformer.layers.3.cross_attn_image_to_token.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.3.cross_attn_image_to_token.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers.3.cross_attn_image_to_token.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.3.cross_attn_image_to_token.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers.3.cross_attn_image_to_token.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.3.cross_attn_image_to_token.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers.3.cross_attn_image_to_token.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers.3.cross_attn_image_to_token.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers_geometry.0.self_attn.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.0.self_attn.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.0.self_attn.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.0.self_attn.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.0.self_attn.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.0.self_attn.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.0.self_attn.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers_geometry.0.self_attn.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers_geometry.0.norm1.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.0.norm1.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.0.cross_person_attn.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.0.cross_person_attn.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.0.cross_person_attn.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.0.cross_person_attn.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.0.cross_person_attn.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.0.cross_person_attn.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.0.cross_person_attn.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers_geometry.0.cross_person_attn.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers_geometry.0.norm2.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.0.norm2.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.0.cross_attn_token_to_image.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.0.cross_attn_token_to_image.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.0.cross_attn_token_to_image.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.0.cross_attn_token_to_image.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.0.cross_attn_token_to_image.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.0.cross_attn_token_to_image.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.0.cross_attn_token_to_image.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers_geometry.0.cross_attn_token_to_image.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers_geometry.0.norm3.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.0.norm3.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.0.mlp.lin1.weight   (1024, 1024)         1048576
+smpl_decoder.transformer.layers_geometry.0.mlp.lin1.bias     (1024,)              1024
+smpl_decoder.transformer.layers_geometry.0.mlp.lin2.weight   (1024, 1024)         1048576
+smpl_decoder.transformer.layers_geometry.0.mlp.lin2.bias     (1024,)              1024
+smpl_decoder.transformer.layers_geometry.0.norm4.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.0.norm4.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.0.norm5.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.0.norm5.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.0.cross_attn_image_to_token.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.0.cross_attn_image_to_token.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.0.cross_attn_image_to_token.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.0.cross_attn_image_to_token.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.0.cross_attn_image_to_token.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.0.cross_attn_image_to_token.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.0.cross_attn_image_to_token.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers_geometry.0.cross_attn_image_to_token.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers_geometry.1.self_attn.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.1.self_attn.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.1.self_attn.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.1.self_attn.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.1.self_attn.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.1.self_attn.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.1.self_attn.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers_geometry.1.self_attn.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers_geometry.1.norm1.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.1.norm1.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.1.cross_person_attn.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.1.cross_person_attn.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.1.cross_person_attn.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.1.cross_person_attn.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.1.cross_person_attn.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.1.cross_person_attn.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.1.cross_person_attn.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers_geometry.1.cross_person_attn.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers_geometry.1.norm2.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.1.norm2.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.1.cross_attn_token_to_image.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.1.cross_attn_token_to_image.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.1.cross_attn_token_to_image.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.1.cross_attn_token_to_image.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.1.cross_attn_token_to_image.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.1.cross_attn_token_to_image.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.1.cross_attn_token_to_image.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers_geometry.1.cross_attn_token_to_image.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers_geometry.1.norm3.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.1.norm3.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.1.mlp.lin1.weight   (1024, 1024)         1048576
+smpl_decoder.transformer.layers_geometry.1.mlp.lin1.bias     (1024,)              1024
+smpl_decoder.transformer.layers_geometry.1.mlp.lin2.weight   (1024, 1024)         1048576
+smpl_decoder.transformer.layers_geometry.1.mlp.lin2.bias     (1024,)              1024
+smpl_decoder.transformer.layers_geometry.1.norm4.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.1.norm4.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.1.norm5.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.1.norm5.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.1.cross_attn_image_to_token.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.1.cross_attn_image_to_token.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.1.cross_attn_image_to_token.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.1.cross_attn_image_to_token.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.1.cross_attn_image_to_token.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.1.cross_attn_image_to_token.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.1.cross_attn_image_to_token.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers_geometry.1.cross_attn_image_to_token.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers_geometry.2.self_attn.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.2.self_attn.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.2.self_attn.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.2.self_attn.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.2.self_attn.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.2.self_attn.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.2.self_attn.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers_geometry.2.self_attn.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers_geometry.2.norm1.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.2.norm1.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.2.cross_person_attn.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.2.cross_person_attn.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.2.cross_person_attn.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.2.cross_person_attn.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.2.cross_person_attn.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.2.cross_person_attn.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.2.cross_person_attn.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers_geometry.2.cross_person_attn.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers_geometry.2.norm2.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.2.norm2.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.2.cross_attn_token_to_image.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.2.cross_attn_token_to_image.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.2.cross_attn_token_to_image.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.2.cross_attn_token_to_image.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.2.cross_attn_token_to_image.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.2.cross_attn_token_to_image.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.2.cross_attn_token_to_image.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers_geometry.2.cross_attn_token_to_image.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers_geometry.2.norm3.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.2.norm3.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.2.mlp.lin1.weight   (1024, 1024)         1048576
+smpl_decoder.transformer.layers_geometry.2.mlp.lin1.bias     (1024,)              1024
+smpl_decoder.transformer.layers_geometry.2.mlp.lin2.weight   (1024, 1024)         1048576
+smpl_decoder.transformer.layers_geometry.2.mlp.lin2.bias     (1024,)              1024
+smpl_decoder.transformer.layers_geometry.2.norm4.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.2.norm4.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.2.norm5.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.2.norm5.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.2.cross_attn_image_to_token.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.2.cross_attn_image_to_token.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.2.cross_attn_image_to_token.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.2.cross_attn_image_to_token.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.2.cross_attn_image_to_token.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.2.cross_attn_image_to_token.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.2.cross_attn_image_to_token.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers_geometry.2.cross_attn_image_to_token.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers_geometry.3.self_attn.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.3.self_attn.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.3.self_attn.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.3.self_attn.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.3.self_attn.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.3.self_attn.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.3.self_attn.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers_geometry.3.self_attn.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers_geometry.3.norm1.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.3.norm1.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.3.cross_person_attn.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.3.cross_person_attn.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.3.cross_person_attn.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.3.cross_person_attn.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.3.cross_person_attn.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.3.cross_person_attn.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.3.cross_person_attn.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers_geometry.3.cross_person_attn.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers_geometry.3.norm2.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.3.norm2.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.3.cross_attn_token_to_image.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.3.cross_attn_token_to_image.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.3.cross_attn_token_to_image.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.3.cross_attn_token_to_image.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.3.cross_attn_token_to_image.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.3.cross_attn_token_to_image.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.3.cross_attn_token_to_image.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers_geometry.3.cross_attn_token_to_image.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers_geometry.3.norm3.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.3.norm3.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.3.mlp.lin1.weight   (1024, 1024)         1048576
+smpl_decoder.transformer.layers_geometry.3.mlp.lin1.bias     (1024,)              1024
+smpl_decoder.transformer.layers_geometry.3.mlp.lin2.weight   (1024, 1024)         1048576
+smpl_decoder.transformer.layers_geometry.3.mlp.lin2.bias     (1024,)              1024
+smpl_decoder.transformer.layers_geometry.3.norm4.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.3.norm4.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.3.norm5.weight      (1024,)              1024
+smpl_decoder.transformer.layers_geometry.3.norm5.bias        (1024,)              1024
+smpl_decoder.transformer.layers_geometry.3.cross_attn_image_to_token.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.3.cross_attn_image_to_token.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.3.cross_attn_image_to_token.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.3.cross_attn_image_to_token.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.3.cross_attn_image_to_token.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers_geometry.3.cross_attn_image_to_token.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers_geometry.3.cross_attn_image_to_token.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers_geometry.3.cross_attn_image_to_token.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.final_attn_token_to_image.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.final_attn_token_to_image.q_proj.bias (512,)               512
+smpl_decoder.transformer.final_attn_token_to_image.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.final_attn_token_to_image.k_proj.bias (512,)               512
+smpl_decoder.transformer.final_attn_token_to_image.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.final_attn_token_to_image.v_proj.bias (512,)               512
+smpl_decoder.transformer.final_attn_token_to_image.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.final_attn_token_to_image.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.norm_final_attn.weight              (1024,)              1024
+smpl_decoder.transformer.norm_final_attn.bias                (1024,)              1024
+smpl_decoder.smpl_token.weight                               (2, 1024)            2048
+smpl_decoder.pose_head.layers.0.weight                       (1024, 1024)         1048576
+smpl_decoder.pose_head.layers.0.bias                         (1024,)              1024
+smpl_decoder.pose_head.layers.1.weight                       (132, 1024)          135168
+smpl_decoder.pose_head.layers.1.bias                         (132,)               132
+smpl_decoder.shape_head.layers.0.weight                      (1024, 1024)         1048576
+smpl_decoder.shape_head.layers.0.bias                        (1024,)              1024
+smpl_decoder.shape_head.layers.1.weight                      (10, 1024)           10240
+smpl_decoder.shape_head.layers.1.bias                        (10,)                10
+smpl_decoder.transl_head.layers.0.weight                     (1024, 1024)         1048576
+smpl_decoder.transl_head.layers.0.bias                       (1024,)              1024
+smpl_decoder.transl_head.layers.1.weight                     (2, 1024)            2048
+smpl_decoder.transl_head.layers.1.bias                       (2,)                 2
+smpl_decoder.scale_head.layers.0.weight                      (1024, 1024)         1048576
+smpl_decoder.scale_head.layers.0.bias                        (1024,)              1024
+smpl_decoder.scale_head.layers.1.weight                      (1, 1024)            1024
+smpl_decoder.scale_head.layers.1.bias                        (1,)                 1
+cam_encoder.conv.weight                                      (1024, 1123, 1, 1)   1149952
+cam_encoder.norm.weight                                      (1024,)              1024
+cam_encoder.norm.bias                                        (1024,)              1024
+geometry_injector.norms.0.weight                             (2048,)              2048
+geometry_injector.norms.0.bias                               (2048,)              2048
+geometry_injector.norms.1.weight                             (2048,)              2048
+geometry_injector.norms.1.bias                               (2048,)              2048
+geometry_injector.norms.2.weight                             (2048,)              2048
+geometry_injector.norms.2.bias                               (2048,)              2048
+geometry_injector.norms.3.weight                             (2048,)              2048
+geometry_injector.norms.3.bias                               (2048,)              2048
+geometry_injector.upsamplers.0.refine.weight                 (1024, 2048, 3, 3)   18874368
+geometry_injector.upsamplers.0.refine.bias                   (1024,)              1024
+geometry_injector.upsamplers.1.refine.weight                 (1024, 2048, 3, 3)   18874368
+geometry_injector.upsamplers.1.refine.bias                   (1024,)              1024
+geometry_injector.upsamplers.2.refine.weight                 (1024, 2048, 3, 3)   18874368
+geometry_injector.upsamplers.2.refine.bias                   (1024,)              1024
+geometry_injector.upsamplers.3.refine.weight                 (1024, 2048, 3, 3)   18874368
+geometry_injector.upsamplers.3.refine.bias                   (1024,)              1024

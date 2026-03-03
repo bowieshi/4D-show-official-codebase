@@ -125,15 +125,13 @@ class Aggregator(nn.Module):
         # Note: We have two camera tokens, one for the first frame and one for the rest
         # The same applies for register tokens
         self.camera_token = nn.Parameter(torch.randn(1, 2, 1, embed_dim))
-        self.smpl_token = nn.Parameter(torch.randn(1, 2, 1, embed_dim))
         self.register_token = nn.Parameter(torch.randn(1, 2, num_register_tokens, embed_dim))
 
         # The patch tokens start after the camera and register tokens
-        self.patch_start_idx = 1 + 1 + num_register_tokens  # camera + smpl + register
+        self.patch_start_idx = 1 + num_register_tokens  # camera + register
 
         # Initialize parameters with small values
         nn.init.normal_(self.camera_token, std=1e-6)
-        nn.init.normal_(self.smpl_token, std=1e-6)
         nn.init.normal_(self.register_token, std=1e-6)
 
         # Register normalization constants as buffers
@@ -183,7 +181,7 @@ class Aggregator(nn.Module):
             if hasattr(self.patch_embed, "mask_token"):
                 self.patch_embed.mask_token.requires_grad_(False)
 
-    def forward(self, images: torch.Tensor, human_tokens: torch.Tensor) -> Tuple[List[torch.Tensor], int]:
+    def forward(self, images: torch.Tensor) -> Tuple[List[torch.Tensor], int]:
         """
         Args:
             images (torch.Tensor): Input images with shape [B, S, 3, H, W], in range [0, 1].
@@ -214,10 +212,9 @@ class Aggregator(nn.Module):
 
         # Expand camera and register tokens to match batch size and sequence length
         camera_token = slice_expand_and_flatten(self.camera_token, B, S)
-        smpl_token = slice_expand_and_flatten(human_tokens, B, S)
         register_token = slice_expand_and_flatten(self.register_token, B, S)
         # Concatenate special tokens with patch tokens
-        tokens = torch.cat([camera_token, smpl_token, register_token, patch_tokens], dim=1)
+        tokens = torch.cat([camera_token, register_token, patch_tokens], dim=1)
 
         pos = None
         if self.rope is not None:

@@ -12,5 +12,5 @@
 [640, 576]
 
 CUDA_LAUNCH_BLOCKING=1 torchrun --master_port 29600 --nproc_per_node=8 launch.py
-torchrun --nproc_per_node=8 launch.py
+torchrun --nproc_per_node=1 launch.py
 python launch.py

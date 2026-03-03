@@ -14,9 +14,10 @@ from ultralytics import YOLO
 from sam2.sam2_video_predictor import SAM2VideoPredictor
 import logging
 from huggingface_hub import hf_hub_download
-
+from torch.amp import autocast
 
 from vggt.dpm.model import VDPM
+from vggt.models.vggt import VGGT
 from safetensors.torch import load_file
 from utils.data_utils import generate_image_patch_cv2, closed_form_inverse_se3
 from utils.smpl_utils import SMPLWrapper, transform_smpl
@@ -82,7 +83,8 @@ def load_model(checkpoint_path=None, cfg=None):
     """
     
     logger.info("Creating model...")
-    model = VDPM(cfg)
+    # model = VDPM(cfg)
+    model = VGGT(cfg)
 
     # if checkpoint_path is None:
     #     logger.info(f"No checkpoint_path provided. Downloading default model from HuggingFace")
@@ -244,7 +246,7 @@ def save_smpl_meshes_per_frame(results, output_dir, body_models_path="body_model
     device = torch.device('cpu')  # Work on CPU for file saving
     smpl_visualizer = SMPLWrapper(
         model_folder=body_models_path,
-        model_type='smpl',
+        model_type='smplx',
         device=device,
         dtype=torch.float32
     )
@@ -999,16 +1001,18 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30):
 
         vdpm_model.eval()
         with torch.no_grad():
-            predictions = vdpm_model.inference(input_dict)
+            with autocast('cuda'):
+                predictions = vdpm_model.inference(input_dict)
             pointmaps_variant, pointmaps_variant_conf = predictions["pointmaps_variant"], predictions["pointmaps_variant_conf"]
             pose_enc = predictions["pose_enc"]
             if "densepose_maps_variant_list" in predictions:
                 dp_map, dp_map_conf = predictions["densepose_maps_variant_list"], predictions["densepose_maps_conf_variant_list"]
             if "smplx_params" in predictions:
                 smplx_params_145, scale = predictions["smplx_params"], predictions["scale"]
-                pointmaps_variant = pointmaps_variant * scale.unsqueeze(-1).unsqueeze(-1)
+                scale = torch.mean(scale).item()  # Get scalar value from tensor
+                pointmaps_variant = pointmaps_variant * scale
                 smplx_params_184 = smplx_params_from145_to184(smplx_params_145.reshape(-1, 145)) # (N*S, 184)
-                pose_aa, trans_world, betas = smplx_params_184[:, :165], smplx_params_184[:, 165:168], smplx_params_184[:, 168:178]
+                pose_aa, trans_cam, betas = smplx_params_184[:, :165], smplx_params_184[:, 165:168], smplx_params_184[:, 168:178]
             image_hw = rgbs_chunk.shape[2:]  # (H, W)
             extrinsics, intrinsics = pose_encoding_to_extri_intri(pose_enc, image_size_hw=image_hw, pose_encoding_type="absT_quaR_FoV", build_intrinsics=True)
 
@@ -1026,7 +1030,7 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30):
             chunk_results['pred_pose_aa'].append(
                 pose_aa.cpu())  # [chunk_frames, 165]
             chunk_results['pred_trans_world'].append(
-                trans_world.cpu())  # [chunk_frames, 3]
+                trans_cam.cpu())  # [chunk_frames, 3]
             chunk_results['pred_betas'].append(
                 betas.cpu())  # [chunk_frames, 10]
 
@@ -1125,7 +1129,7 @@ def generate_mixed_geometries_in_memory(results, body_models_path="body_models/"
     device = torch.device('cpu')  # Work on CPU for visualization
     smpl_visualizer = SMPLWrapper(
         model_folder=body_models_path,
-        model_type='smpl',
+        model_type='smplx',
         device=device,
         dtype=torch.float32
     )

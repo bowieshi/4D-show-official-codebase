@@ -544,9 +544,7 @@ class BEDLAM2Dataset(BaseDataset):
                     mask_test_list.append(mask_human)
             mask_list = mask_list + mask_test_list
             original_size = np.array(image.shape[:2])
-            # print("extri: ", self.cam_ints[seq_name].shape)
-            # print("intri: ", self.cam_exts[seq_name].shape)
-            # print("smplx: ", np.array(self.poses_world[seq_name]).shape)
+            
             extri_opencv = np.array(self.cam_exts[seq_name][i][:3, :])
             intri_opencv = np.array(self.cam_ints[seq_name][i])
             # bbx_xys = np.concatenate([self.centers[seq_name][i], np.array([self.scales[seq_name][i]])], axis=0)
