@@ -8,7 +8,8 @@ inference_results_video/
 inputs
 .conda
 test_imgs
-
+training/data/dataset_cache/
+training/test_output/
 output_preds
 training/*.pth
 

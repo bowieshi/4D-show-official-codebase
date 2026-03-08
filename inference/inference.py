@@ -45,7 +45,7 @@ def paste_to_square(data_dict, target_size):
     masks = data_dict["human_masks"]      # [1, T, 518, 392]
     T, C, H, W = images.shape
     # Create new square images and masks
-    square_images = torch.zeros((T, C, target_size, target_size), dtype=images.dtype)
+    square_images = torch.ones((T, C, target_size, target_size), dtype=images.dtype)
     square_masks = torch.zeros((1, T, target_size, target_size), dtype=masks.dtype)
     # Paste original images and masks into the center of the square canvas
     x_offset = (target_size - W) // 2
@@ -78,7 +78,7 @@ def main():
                         help="Path to the input video file or directory containing images")
     parser.add_argument("--fps", type=float, default=6.0,
                         help="Target FPS for frame extraction (default: 6.0)")
-    parser.add_argument("--original_fps", type=float, default=30.0,
+    parser.add_argument("--original_fps", type=float, default=6.0,
                         help="Original FPS of the image sequence (default: 30.0, used only for directory input)")
     parser.add_argument("--target_size", type=int, default=518,
                         help="Target size for frame processing (default: 518)")
@@ -239,7 +239,7 @@ if __name__ == "__main__":
 
 # python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_17_only_smplx_decoder_fintune_full_smplx_loss_loss_2d_joints_with_gt_camera/ckpts/checkpoint_250.pt
 
-# python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_14_only_variant_with_smplx_no_vertices_loss_plus_2d_loss_scaled_extrinsic/ckpts/checkpoint_160.pt --cfg training/config/default.yaml
+# python inference/inference.py --video_path test_imgs/seq_000000 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_29_train_smplx_decoder/ckpts/checkpoint_15.pt --cfg training/config/default.yaml
 # python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint training/logs/exp_07_only_variant_densepose_pretrain/ckpts/checkpoint_20.pt --cfg training/config/default.yaml
 # python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint training/logs/exp_12_only_variant_with_smplx_no_vertices_loss_plus_2d_loss/ckpts/checkpoint_160.pt --cfg training/config/default.yaml
 # python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint training/logs/exp_17_only_smplx_decoder_fintune_full_smplx_loss_loss_2d_joints_with_gt_camera/ckpts/checkpoint_250.pt --cfg training/config/default.yaml

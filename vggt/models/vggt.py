@@ -16,6 +16,7 @@ from vggt.models.aggregator import Aggregator
 from vggt.heads.camera_head import CameraHead
 from vggt.heads.dpt_head import DPTHead
 from vggt.utils.pose_enc import pose_encoding_to_extri_intri
+from vggt.models.mask_encoder import MaskEncoder
 
 from ..phmr.prompt_encoder import PromptEncoder
 from ..phmr.smpl_decoder_phmr import SMPLDecoder
@@ -171,10 +172,13 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
         self.camera_head = CameraHead(dim_in=2 * embed_dim)
         self.point_head = DPTHead(dim_in=2 * embed_dim, output_dim=4, activation="inv_log", conf_activation="expp1")
         self.depth_head = DPTHead(dim_in=2 * embed_dim, output_dim=2, activation="exp", conf_activation="expp1")
-        self.densepose_head = DPTHead(dim_in=2 * embed_dim, output_dim=4, activation="inv_log", conf_activation="expp1") if cfg.enable_densepose else None
-
-        # embed_dim: int,
+        self.densepose_head = DPTHead(dim_in=2 * embed_dim, output_dim=4, activation="linear", conf_activation="sigmoid") if cfg.enable_densepose else None
+        self.human_mask_head = DPTHead(dim_in=2 * embed_dim, output_dim=2, activation="linear", conf_activation="sigmoid") if cfg.enable_densepose else None
+        self.enable_vggt_mask_encoder = cfg.enable_vggt_mask_encoder
+        if self.enable_vggt_mask_encoder:
+            self.mask_encoder = MaskEncoder(embed_dim=embed_dim, image_embedding_size=(img_size // patch_size, img_size // patch_size))
         self.enable_smplx = cfg.enable_smplx
+
         if self.enable_smplx:
             backbone = cfg.smplx_cfg.BACKBONE
             hmr_patch_size = cfg.smplx_cfg.PATCH_SIZE
@@ -188,7 +192,6 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             decoder_attention = cfg.smplx_cfg.TRANSFORMER
             mask_prompt = cfg.smplx_cfg.MASK_PROMPT
             prompt_type = cfg.smplx_cfg.PROMPT_TYPE
-            geometry_depth = cfg.smplx_cfg.GEOMETRY_DEPTH
             # phmr_encoder_pretrained_path = cfg.smplx_cfg.PHMR_PRETRAINED_CKPT_PATH
             
             self.prompt_encoder = PromptEncoder(
@@ -202,7 +205,6 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             # SMPL Decoder
             transformer=TwoWayTransformer(
                 depth=decoder_depth,
-                geometry_depth=geometry_depth,
                 embedding_dim=prompt_embed_dim,
                 mlp_dim=mlp_dim,
                 num_heads=8,
@@ -225,14 +227,16 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
                                      [0, (h**2+w**2)**0.5, h/2.],
                                      [0, 0, 1]]])
 
-            self.geometry_injector = StablePatchwiseGeometryInjector(
-                src_dim=2 * embed_dim,
-                tgt_dim=prompt_embed_dim,
-                src_size=img_size // patch_size,
-                tgt_size=image_embedding_size,
-                num_layers=4,
-                intermediate_layer_idx=[23, 17, 11, 4]
-            )
+            # self.geometry_injector = StablePatchwiseGeometryInjector(
+            #     src_dim=2 * embed_dim,
+            #     tgt_dim=prompt_embed_dim,
+            #     src_size=img_size // patch_size,
+            #     tgt_size=image_embedding_size,
+            #     num_layers=4,
+            #     intermediate_layer_idx=[23, 17, 11, 4]
+            # )
+            # project from dim * 2 to dim
+            self.geometry_injector = nn.Linear(2 * embed_dim, prompt_embed_dim)
 
 
         self.set_freeze()
@@ -303,8 +307,13 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             dp_map, dp_map_conf = self.densepose_head(
                 aggregated_tokens_list, images, patch_start_idx
             )
+            human_mask_map, human_mask_map_conf = self.human_mask_head(
+                aggregated_tokens_list, images, patch_start_idx
+            )
             predictions["densepose_maps_variant_list"] = dp_map
             predictions["densepose_maps_conf_variant_list"] = dp_map_conf
+            predictions["human_mask_maps_list"] = human_mask_map
+            predictions["human_mask_maps_conf_list"] = human_mask_map_conf
 
 
         pose_enc_list = self.camera_head(aggregated_tokens_list)
@@ -320,6 +329,12 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             predictions["depth"] = depth
             predictions["depth_conf"] = depth_conf
         
+        pointmaps_variant, pointmaps_variant_conf = self.point_head(
+            aggregated_tokens_list, images, patch_start_idx
+        )
+        predictions["pointmaps_variant"] = pointmaps_variant
+        predictions["pointmaps_variant_conf"] = pointmaps_variant_conf
+
         if self.cfg.enable_smplx:
             B, S, C, H, W = images.shape
             images_hmr = images.reshape(-1, C, H, W).permute(0, 2, 3, 1)
@@ -333,8 +348,8 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             images_interpolate_normalized = normalization(images_interpolate)
             if self.cfg.smplx_cfg.enable_phmr_encoder:
                 image_embeddings = self.image_encoder(images_interpolate_normalized) # torch.Size([B*S, 2048, 64, 64])
-                cam_int_b = self.cam_int.expand(B*S, -1, -1).to(image_embeddings.device)
-                # cam_int_b = pred_intrinsics.reshape(B*S, 3, 3)
+                # cam_int_b = self.cam_int.expand(B*S, -1, -1).to(image_embeddings.device)
+                cam_int_b = pred_intrinsics.reshape(B*S, 3, 3)
                 image_embeddings = self.cam_encoder(image_embeddings, cam_int_b)
             else:
                 image_embeddings = None
@@ -343,7 +358,25 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             masks = sampled_masks_list.float() * 255.0
             sparse_prompt_embeddings, dense_prompt_embeddings = self.prompt_encoder(boxes=None, masks=masks.reshape(-1, *masks.shape[2:]))
             img_pe = self.prompt_encoder.get_dense_pe()
-            geometry_embeddings_list = self.geometry_injector(aggregated_tokens_list,patch_start_idx=patch_start_idx)
+            # geometry_embeddings_list = self.geometry_injector(aggregated_tokens_list,patch_start_idx=patch_start_idx)
+
+            # get masked geometry embeddings
+            geometry_embeddings_list = []
+            masks = masks.to(images.device) / 255.0
+            patch_h, patch_w = images.shape[-2] // self.aggregator.patch_size, images.shape[-1] // self.aggregator.patch_size
+            # downsample to patch resolution
+            patch_mask = F.interpolate(
+                masks.view(B * S, 1, H, W),
+                size=(patch_h, patch_w),
+                mode="nearest"
+            )  # (B*S, 1, patch_h, patch_w)
+            patch_mask = patch_mask.view(B, S, -1)
+            for layer_idx in self.point_head.intermediate_layer_idx:
+                x = aggregated_tokens_list[layer_idx][:, :, patch_start_idx:]
+                #  * patch_mask.unsqueeze(-1)
+                geometry_embeddings_list.append(self.geometry_injector(x.reshape(B*S, patch_h, patch_w, -1)))
+            # reverse
+            geometry_embeddings_list = geometry_embeddings_list[::-1]
             smplx_params, scale = self.smpl_decoder(
                 batch["intrinsics"].reshape(B*S, 3, 3).to(image_embeddings.device),
                 geometry_embeddings_list, 
@@ -358,27 +391,7 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             predictions["smplx_params"] = smplx_params
             predictions["scale"] = scale
             predictions["sampled_idx_list"] = sampled_idx_list
-
-        aggregated_tokens_list_dpt = aggregated_tokens_list
-        # if self.cfg.decoder_enable_mask == True:
-        #     mask = mask.float()
-        #     patch_h, patch_w = images.shape[-2] // self.aggregator.patch_size, images.shape[-1] // self.aggregator.patch_size
-        #     # downsample to patch resolution
-        #     patch_mask = F.interpolate(
-        #         mask.view(B * S, 1, H, W),
-        #         size=(patch_h, patch_w),
-        #         mode="nearest"
-        #     )  # (B*S, 1, patch_h, patch_w)
-        #     patch_mask = patch_mask.view(B, S, -1)
-        #     for layer_idx in self.point_head.intermediate_layer_idx:
-        #         x = aggregated_tokens_list_dpt[layer_idx][:, :, patch_start_idx:] * patch_mask.unsqueeze(-1)
-        #         aggregated_tokens_list_dpt[layer_idx] = torch.cat((aggregated_tokens_list_dpt[layer_idx][:, :, :patch_start_idx], x), dim=2)
         
-        pointmaps_variant, pointmaps_variant_conf = self.point_head(
-            aggregated_tokens_list_dpt, images, patch_start_idx
-        )
-        predictions["pointmaps_variant"] = pointmaps_variant
-        predictions["pointmaps_variant_conf"] = pointmaps_variant_conf
 
         return predictions
     
@@ -432,15 +445,29 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
                 image_embeddings = self.cam_encoder(image_embeddings, cam_int_b)
             else:
                 image_embeddings = None
+
+            masks = masks.float()
             sparse_prompt_embeddings, dense_prompt_embeddings = self.prompt_encoder(boxes=None, masks=masks.reshape(-1, *masks.shape[2:]))
             img_pe = self.prompt_encoder.get_dense_pe()
-            # dense_prompt_embeddings:  torch.Size([1, 1024, 64, 64])
-            # sparse_prompt_embeddings:  torch.Size([1, 3, 1024])
-            # img_pe:  torch.Size([1, 1024, 64, 64])
-            # pred_intrinsics.reshape(B*S, 3, 3)
-            geometry_embeddings_list = self.geometry_injector(aggregated_tokens_list,patch_start_idx=patch_start_idx)
+            # get masked geometry embeddings
+            geometry_embeddings_list = []
+            masks = masks.to(images.device) / 255.0
+            patch_h, patch_w = images.shape[-2] // self.aggregator.patch_size, images.shape[-1] // self.aggregator.patch_size
+            # downsample to patch resolution
+            patch_mask = F.interpolate(
+                masks.view(B * S, 1, H, W),
+                size=(patch_h, patch_w),
+                mode="nearest"
+            )  # (B*S, 1, patch_h, patch_w)
+            patch_mask = patch_mask.view(B, S, -1)
+            for layer_idx in self.point_head.intermediate_layer_idx:
+                x = aggregated_tokens_list[layer_idx][:, :, patch_start_idx:]
+                #  * patch_mask.unsqueeze(-1)
+                geometry_embeddings_list.append(self.geometry_injector(x.reshape(B*S, patch_h, patch_w, -1)))
+            # reverse
+            geometry_embeddings_list = geometry_embeddings_list[::-1]
             smplx_params, scale = self.smpl_decoder(
-                self.cam_int.expand(B*S, -1, -1).to(image_embeddings.device),
+                pred_intrinsics.reshape(B*S, 3, 3).to(image_embeddings.device),
                 geometry_embeddings_list, 
                 image_embeddings, 
                 img_pe, 
@@ -448,6 +475,7 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
                 dense_prompt_embeddings, 
                 crossperson=False
             )
+
             smplx_params = smplx_params.reshape(B, S, -1)
             scale = scale.reshape(B, S, -1)
             predictions["smplx_params"] = smplx_params
@@ -484,8 +512,11 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             weight = torch.load(phmr_pretrained_ckpt_path, map_location='cuda', weights_only=True)
             ckpt_phmr = weight['state_dict']
             # model = model.load_state_dict(weight['state_dict'], strict=False)
-            ckpt = ckpt | ckpt_phmr
-        exclude = ["track_head", "smpl_decoder"]
+            ckpt_phmr = {k: v for k, v in ckpt_phmr.items() if k not in ckpt}
+            # merge without overwriting
+            ckpt = {**ckpt, **ckpt_phmr}
+
+        exclude = ["track_head"]
         # "smpl_decoder"
         # don't load these VGGT heads as not needed
         ckpt = {k:v for k, v in ckpt.items() if k.split('.')[0] not in exclude}

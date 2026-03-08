@@ -119,10 +119,10 @@ class ComposedDataset(Dataset, ABC):
         point_masks = torch.from_numpy(np.stack(batch["point_masks"])) # Mask indicating valid depths / world points / cam points per frame
         smplx_params_camera_list = torch.from_numpy(batch["smplx_params_camera_list"])
         smplx_params_world_list = torch.from_numpy(batch["smplx_params_world_list"])
-        view_index = torch.from_numpy(np.stack(batch["view_index"]).astype(np.int64))
         human_mask_list = torch.from_numpy(batch["human_mask_list"])
         full_masks = torch.from_numpy(np.stack(batch["full_mask"]))
-        ids = torch.from_numpy(batch["ids"])    # Frame indices sampled from the original sequence
+        view_index = torch.from_numpy(np.stack(batch["view_index"]).astype(np.int64))
+        ids = torch.from_numpy(np.stack(batch["ids"]))    # Frame indices sampled from the original sequence
 
 
         # --- Apply Color Augmentation (training mode only) ---

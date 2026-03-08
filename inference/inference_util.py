@@ -965,7 +965,7 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30):
         'pred_intrinsics': [],
         'point_map_conf': [],
         'pred_pose_aa': [],
-        'pred_trans_world': [],
+        'pred_trans_cam': [],
         'pred_betas': [],
     }
 
@@ -1015,7 +1015,13 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30):
                 pose_aa, trans_cam, betas = smplx_params_184[:, :165], smplx_params_184[:, 165:168], smplx_params_184[:, 168:178]
             image_hw = rgbs_chunk.shape[2:]  # (H, W)
             extrinsics, intrinsics = pose_encoding_to_extri_intri(pose_enc, image_size_hw=image_hw, pose_encoding_type="absT_quaR_FoV", build_intrinsics=True)
-
+            print("extrinsics: ", extrinsics.shape, "intrinsics: ", intrinsics.shape)
+            extrinsics[:, :, :, 3] = extrinsics[:,:, :, 3] * scale  # Scale the translation part of extrinsics
+            # extrinsic: [1, chunk_frames, 3, 4]
+            # make it [1, chunk_frames, 4, 4] by adding [0, 0, 0, 1] row
+            bottom_row = torch.tensor([0, 0, 0, 1], device=extrinsics.device).view(
+                1, 1, 1, 4).expand(1, extrinsics.shape[1], 1, 4)  # [1, chunk_frames, 1, 4]
+            extrinsics = torch.cat([extrinsics, bottom_row], dim=2)  #
             # Store chunk predictions (remove batch dimension and move to CPU)
             # chunk_results['depth_map'].append(
             #     predictions["depth_map"].squeeze(0).cpu())  # [chunk_frames, H, W, 1]
@@ -1029,7 +1035,7 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30):
                 pointmaps_variant_conf.squeeze(0).cpu())  # [chunk_frames, H, W, 1]
             chunk_results['pred_pose_aa'].append(
                 pose_aa.cpu())  # [chunk_frames, 165]
-            chunk_results['pred_trans_world'].append(
+            chunk_results['pred_trans_cam'].append(
                 trans_cam.cpu())  # [chunk_frames, 3]
             chunk_results['pred_betas'].append(
                 betas.cpu())  # [chunk_frames, 10]
@@ -1042,24 +1048,21 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30):
     human_result['depth_conf'] = human_result['point_map_conf']
     # Transform pred_trans_cam from camera coordinates to world coordinates
     # Create SMPL dict for transformation
-    # smpl_dict = {
-    #     # Add batch dimension: [1, S, 165]
-    #     'pose_cam': human_result['pred_pose_aa'].unsqueeze(0),
-    #     # Add batch dimension: [1, S, 3]
-    #     'trans_cam': human_result['pred_trans_cam'].unsqueeze(0),
-    #     # Add batch dimension: [1, S, 10]
-    #     'betas': human_result['pred_betas'].unsqueeze(0)
-    # }
+    smpl_dict = {
+        # Add batch dimension: [1, S, 165]
+        'pose_cam': human_result['pred_pose_aa'].unsqueeze(0).float(),
+        # Add batch dimension: [1, S, 3]
+        'trans_cam': human_result['pred_trans_cam'].unsqueeze(0).float(),
+        # Add batch dimension: [1, S, 10]
+        'betas': human_result['pred_betas'].unsqueeze(0).float()
+    }
 
-    # # Transform to world coordinates using extrinsics
-    # smpl_world_dict = transform_smpl(smpl_dict, human_result['extrinsics'].unsqueeze(
-    #     0))  # Add batch dimension to extrinsics
+    # Transform to world coordinates using extrinsics
+    smpl_world_dict = transform_smpl(smpl_dict, human_result['extrinsics'].unsqueeze(0).float())  # Add batch dimension to extrinsics
 
-    # # Extract world coordinates (remove batch dimension)
-    # human_result['pred_trans_world'] = smpl_world_dict['trans_world'].squeeze(
-    #     0)  # [S, 3]
-    # human_result['pred_pose_world_aa'] = smpl_world_dict['pose_world'].squeeze(
-    #     0)  # [S, 165]
+    # Extract world coordinates (remove batch dimension)
+    human_result['pred_trans_world'] = smpl_world_dict['trans_world'].squeeze(0)  # [S, 3]
+    human_result['pred_pose_world_aa'] = smpl_world_dict['pose_world'].squeeze(0)  # [S, 165]
 
     main_result = human_result
 

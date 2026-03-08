@@ -41,6 +41,7 @@ class SMPLDecoder(nn.Module):
         self.transformer_dim = transformer_dim
         self.transformer = transformer
         self.smpl_token = nn.Embedding(2, transformer_dim) # smpl_loc
+        self.scale_token = nn.Embedding(1, transformer_dim) # scale
 
         # self.intermediate_layer_idx = [23, 17, 11, 4]
         # self.adaptor = nn.Linear(transformer_dim * 2, transformer_dim)
@@ -74,7 +75,9 @@ class SMPLDecoder(nn.Module):
         # dense_prompt_embeddings:  torch.Size([4, 5, 1024, 37, 37])
 
         # Concatenate output tokens
-        output_tokens = self.smpl_token.weight
+        smpl_tokens = self.smpl_token.weight
+        scale_token = self.scale_token.weight
+        output_tokens = torch.cat((smpl_tokens, scale_token), dim=0)
         output_tokens = output_tokens.unsqueeze(0).expand(sparse_prompt_embeddings.size(0), -1, -1)
         tokens = torch.cat((output_tokens, sparse_prompt_embeddings), dim=1)
 
@@ -86,21 +89,21 @@ class SMPLDecoder(nn.Module):
 
         if dense_prompt_embeddings is not None:
             src = src + dense_prompt_embeddings
-        # src:  torch.Size([50, 1024, 64, 64])
+        # src:  torch.Size([50, 1024, 37, 37])
         if geometry_embeddings_list is not None:
             for i in range(len(geometry_embeddings_list)):
-                geometry_embeddings_list[i] = geometry_embeddings_list[i].permute(0, 3, 1, 2) + dense_prompt_embeddings
-
+                geometry_embeddings_list[i] = geometry_embeddings_list[i].permute(0, 3, 1, 2)
         # Run the transformer
-        hs, src = self.transformer(src, geometry_embeddings_list, pos_src, tokens, crossperson=crossperson)
-        smpl_token, loc_token = hs[:, :2, :].permute(1, 0, 2)
+        hs, src = self.transformer(src, pos_src, geometry_embeddings_list, tokens, crossperson=crossperson)
+        smpl_token, loc_token, scale_token = hs[:, :3, :].permute(1, 0, 2)
 
         # Predictions
         pose = self.pose_head(smpl_token) + self.init_pose
         shape = self.shape_head(smpl_token) + self.init_betas
         depth_c = self.depth_head(loc_token) + self.init_depth
         transl_c = self.transl_head(loc_token) + self.init_transl
-        scale = self.scale_head(loc_token) + self.init_scale
+        scale_logits = self.scale_head(scale_token) + self.init_scale
+        scale = F.softplus(scale_logits)
 
         transl = self.decode_transl(cam_int, transl_c, depth_c)
         

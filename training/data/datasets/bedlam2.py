@@ -359,7 +359,6 @@ class BEDLAM2Dataset(BaseDataset):
         self.sequence_list = []
         self.human_id = {}
         self.human_number = {}
-        print("category_list: ", self.category_list)
 
         # ['imgname', 'center', 'scale', 'pose_cam', 'pose_world', 'shape', 'trans_cam', 'trans_world', 'gtkps', 'cam_int', 'cam_ext', 'gender', 'lh_c', 'rh_c', 'lh_s', 'rh_s', 'proj_verts', 'hand_det_conf']
         
@@ -619,6 +618,14 @@ class BEDLAM2Dataset(BaseDataset):
             # "bbx_xys": bbx_xys_list, 
             # "kp2d": kp2d_list
         }
+        # print("smplx_params_world_list: ", batch["smplx_params_world_list"].shape)
+        # print("smplx_params_camera_list: ", batch["smplx_params_camera_list"].shape)
+        # print("human_mask_list: ", batch["human_mask_list"].shape)
+        # print("full_mask_list: ", np.array(batch["full_mask"]).shape)
+        # smplx_params_world_list:  (2, 4, 184)
+        # smplx_params_camera_list:  (2, 4, 184)
+        # human_mask_list:  (2, 4, 518, 518)
+        # full_mask_list:  (4, 518, 518)
         # extrinsics:  (10, 4, 4)
         # intrinsics:  (10, 3, 3)
         # body_poses:  (10, 72)
@@ -649,13 +656,14 @@ if __name__ == "__main__":
         common_conf=cfg.data.train.common_config,
         split="train",
         BEDLAM2_DIR="/vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2",
+        BEDLAM2_LABEL="/vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2_labels", 
         min_num_images=24,
         len_train=100000,
         len_test=10000,
     )
     
     num_workers = 1  # adjust based on your CPU cores
-    batch_size = 10    # load one item per worker
+    batch_size = 1    # load one item per worker
 
     class IndexWrapper:
         def __init__(self, dataset, img_per_seq, aspect_ratio):
@@ -669,7 +677,7 @@ if __name__ == "__main__":
         def __getitem__(self, idx):
             return self.dataset[(idx, self.img, self.ar)]
     from torch.utils.data import DataLoader
-    loader = DataLoader(IndexWrapper(bedlam2_dataset, 4, 1.0), batch_size=12, shuffle=False)
+    loader = DataLoader(IndexWrapper(bedlam2_dataset, 4, 1.0), batch_size=1, shuffle=False)
 
     import torch
     from densepose.smplx_utils import create_smplx_model, get_smplx_mesh, render_mesh_open3d, save_vis_rgb, save_vis_mask, save_overlay_vis, visualize_full
@@ -709,7 +717,6 @@ if __name__ == "__main__":
 
         print("len smplx_params: ", len(batch["smplx_params_camera_list"]))
         print("smplx_params shape: ", len(batch["smplx_params_camera_list"][0]))
-        gender = batch["gender_list"] # torch.Size([B, H])
         human_mask_list = batch['human_mask_list'][0][0]
         batch["images"] = np.stack(batch["images"], axis=0)  # (views, H, W, 3)
         batch["images"] = batch["images"].transpose(1, 0, 2, 3, 4)  # (views, H, W, 3)

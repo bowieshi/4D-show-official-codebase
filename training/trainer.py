@@ -445,6 +445,7 @@ class Trainer:
         accum_steps: int = 1,
         model_folder: str = "/mnt/kostas-graid/datasets/boaoshi/BEDLAM/data_processing/bedlam_data/body_models/smplx_neutral_head/models_lockedhead/smplx",
         densepose_rgb_path: str = "densepose/smplx_densepose.npz",
+        enable_mask_encoder: bool = False,
         **kwargs,
     ):
         """
@@ -856,7 +857,8 @@ class Trainer:
             data_times.append(data_time.val)
 
             with torch.cuda.amp.autocast(enabled=False):
-                batch = self._process_batch_smplx_data(batch)
+                if self.model_conf.cfg.enable_densepose == True:
+                    batch = self._process_batch_smplx_data(batch)
                 batch = self._process_batch(batch)
             batch = copy_data_to_device(batch, self.device, non_blocking=True)
 
@@ -949,7 +951,8 @@ class Trainer:
             # batch = copy_data_to_device(batch, 'cpu', non_blocking=True)
             
             with torch.cuda.amp.autocast(enabled=False):
-                batch = self._process_batch_smplx_data(batch)
+                if self.model_conf.cfg.enable_densepose == True:
+                    batch = self._process_batch_smplx_data(batch)
                 batch = self._process_batch(batch)
             batch = copy_data_to_device(batch, self.device, non_blocking=True)
             accum_steps = self.accum_steps
@@ -1090,7 +1093,7 @@ class Trainer:
             output_dir = self.exp_name
             os.makedirs(f"logs/{output_dir}", exist_ok=True)
 
-            if self.rank == 0 and self.steps[phase] % 20 == 0:
+            if self.rank == 0 and self.steps[phase] % 20 == 0 and y_hat.get("smplx_params") is not None:
                 os.makedirs(f"logs/{output_dir}/smplx_vis", exist_ok=True)
                 pred_smplx_params = y_hat["smplx_params"]  # (N, S, D)
                 B, S, D = pred_smplx_params.shape
@@ -1157,7 +1160,7 @@ class Trainer:
             #         save_pcl(f"output4/pred_dynamic/pred_dynamic_epoch{self.epoch}_step{self.steps[phase]}_view{i}.ply", pred_dynamic[0, i, frm].detach().cpu().numpy(), batch["images"][0, frm].permute(1, 2, 0).detach().cpu().numpy())
             #         # save_pcl(f"output4/world_points/world_point_epoch{self.epoch}_step{self.steps[phase]}_view{i}.ply", batch["world_points"][0, i].detach().cpu().numpy(), batch["images"][0, i].permute(1, 2, 0).detach().cpu().numpy())
             #         # cv2.imwrite(f"output4/dynamic_mask/dynamic_mask_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", (batch["dynamic_mask"][0, i].detach().cpu().numpy() * 255.0).astype(np.uint8))
-            if self.rank == 0 and self.steps[phase] % 20 == 0:
+            if self.rank == 0 and self.steps[phase] % 10 == 0:
                 point_map = y_hat["pointmaps_variant"]
                 # if "pointmaps_variant" in y_hat:
                 #     pred_dynamic = y_hat["pointmaps_invariant"]  # (B, S, S, H, W, 3)
@@ -1168,13 +1171,13 @@ class Trainer:
                 os.makedirs(f"logs/{output_dir}/rgb_images", exist_ok=True)
                 os.makedirs(f"logs/{output_dir}/densepose", exist_ok=True)
                 os.makedirs(f"logs/{output_dir}/densepose_gt", exist_ok=True)
-                os.makedirs(f"logs/{output_dir}/densepose_conf", exist_ok=True)
+                os.makedirs(f"logs/{output_dir}/human_mask_pred", exist_ok=True)
                 os.makedirs(f"logs/{output_dir}/variant_point_map", exist_ok=True)
                 # os.makedirs(f"logs/{output_dir}/dynamic_points", exist_ok=True)
                 # os.makedirs(f"logs/{output_dir}/track3d", exist_ok=True)
                 if "densepose_maps_variant_list" in y_hat:
                     densepose_maps_list = y_hat['densepose_maps_variant_list']  # List of [B, 3, H, W]
-                    densepose_maps_conf_list = y_hat["densepose_maps_conf_variant_list"]
+                    human_mask_list = y_hat["human_mask_maps_list"]
                     densepose = batch['densepose']
                 for i in range(min(S, 5)):
                     # frm = 0
@@ -1187,9 +1190,9 @@ class Trainer:
                     cv2.imwrite(f"logs/{output_dir}/variant_point_map/variant_points_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", variant_points_rgb)
                     cv2.imwrite(f"logs/{output_dir}/rgb_images/rgb_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", color)
                     if "densepose_maps_variant_list" in y_hat:
-                        cv2.imwrite(f"logs/{output_dir}/densepose/densepose_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", np.clip(densepose_maps_list[0][i].detach().cpu().numpy() * 255.0, 0, 255).astype(np.uint8))
-                        cv2.imwrite(f"logs/{output_dir}/densepose_gt/densepose_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", (densepose[0, i].detach().cpu().numpy() * 255.0).astype(np.uint8))
-                        cv2.imwrite(f"logs/{output_dir}/densepose_conf/densepose_conf_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", (densepose_maps_conf_list[0][i].detach().cpu().numpy() * 255.0).astype(np.uint8))
+                        cv2.imwrite(f"logs/{output_dir}/densepose/densepose_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", np.clip(densepose_maps_list[0][i].detach().cpu().float().numpy() * 255.0, 0, 255).astype(np.uint8))
+                        cv2.imwrite(f"logs/{output_dir}/densepose_gt/densepose_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", (np.clip(densepose[0, i].detach().cpu().float().numpy(), 0, 1) * 255.0).astype(np.uint8))
+                        cv2.imwrite(f"logs/{output_dir}/human_mask_pred/human_mask_pred_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", np.clip(human_mask_list[0][i].detach().cpu().float().numpy() * 255.0, 0, 255).astype(np.uint8))
                     
                     # dynamic_points_rgb = render_point_map(dynamic_point_map, color, intrinsic)
                     # gt_track_rgb = render_point_map(batch["track_p3d"][0, i, frm].detach().cpu().numpy(), color, intrinsic)
@@ -1233,7 +1236,7 @@ class Trainer:
                 cam_points=batch["cam_points"],
                 world_points=batch["world_points"],
                 depths=batch["depths"],
-                track_p3d=batch["track_p3d"], 
+                track_p3d=batch["track_p3d"] if "track_p3d" in batch else None, 
                 point_masks=batch["point_masks"], 
                 smplx_params_world_list=batch["smplx_params_world_list"], 
                 smplx_models=self.smplx_models, 
@@ -1266,29 +1269,28 @@ class Trainer:
 
     def _process_batch_smplx_data(self, batch: Mapping):
         B, S, width, height, C = batch["world_points"].shape
+        smplx_params_aa = batch["smplx_params_world_list"] # [[H, S, 184]]
+        human_mask_list = batch["human_mask_list"]
+        cam_int = batch["intrinsics"] # torch.Size([B, 10, 3, 3])
+        cam_ext = batch["extrinsics"] # torch.Size([B, 10, 3, 4])
         
-        # smplx_params_aa = batch["smplx_params_world_list"] # [[H, S, 184]]
-        # human_mask_list = batch["human_mask_list"]
-        # cam_int = batch["intrinsics"] # torch.Size([B, 10, 3, 3])
-        # cam_ext = batch["extrinsics"] # torch.Size([B, 10, 3, 4])
-        
-        # densepose_per_img, track_p3d_per_img, dynamic_mask_per_img = render_densepose(
-        #     smplx_params_list=smplx_params_aa,
-        #     human_mask_list=human_mask_list, 
-        #     intrinsics=cam_int, 
-        #     extrinsics=cam_ext,
-        #     image_size=(height, width),
-        #     densepose_rgb=self.global_densepose_rgb,
-        #     smplx_models=self.smplx_models,
-        #     device=self.device,
-        #     res=518,
-        # )
-        # batch["densepose"] = densepose_per_img / 255.0
-        # batch["track_p3d"] = track_p3d_per_img
-        # batch["dynamic_mask"] = dynamic_mask_per_img
-        batch["densepose"] = None
-        batch["track_p3d"] = None
-        batch["dynamic_mask"] = None
+        densepose_per_img, track_p3d_per_img, dynamic_mask_per_img = render_densepose(
+            smplx_params_list=smplx_params_aa,
+            human_mask_list=human_mask_list, 
+            intrinsics=cam_int, 
+            extrinsics=cam_ext,
+            image_size=(height, width),
+            densepose_rgb=self.global_densepose_rgb,
+            smplx_models=self.smplx_models,
+            device=self.device,
+            res=518,
+        )
+        batch["densepose"] = densepose_per_img / 255.0
+        batch["track_p3d"] = track_p3d_per_img
+        batch["dynamic_mask"] = dynamic_mask_per_img
+        # batch["densepose"] = None
+        # batch["track_p3d"] = None
+        # batch["dynamic_mask"] = None
         return batch
 
 

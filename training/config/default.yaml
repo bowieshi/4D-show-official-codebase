@@ -2,7 +2,7 @@ defaults:
   - default_dataset.yaml
 
 # exp_name: exp_22_vggt_phmr_896to518_w_chamfer
-exp_name: exp_25_cross_attn_geometry_injector
+exp_name: exp_31_train_vggt_backbone_scannet_tartanair
 img_size: 518
 num_workers: 8
 seed_value: 42
@@ -10,7 +10,6 @@ accum_steps: 1    # We did not use gradient accumulation in our training, while 
 patch_size: 14
 val_epoch_freq: 5
 max_img_per_gpu: 50
-
 model_folder: "/vast/projects/lingjie6/egocentric-video-model/boaoshi/BEDLAM/data_processing/bedlam_data/body_models/smplx_neutral_head/models_lockedhead/smplx"
 densepose_rgb_path: "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/densepose/smplx_densepose.npz"
 limit_train_batches: 80000
@@ -66,6 +65,14 @@ data:
           split: train
           BEDLAM2_DIR: /vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2
           BEDLAM2_LABEL: /vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2_labels
+        - _target_: data.datasets.scannet.ScannetDataset
+          split: train
+          Scannet_DIR: /vast/projects/lingjie6/egocentric-video-model/panxkun/Datasets/ScanNet/scans
+          max_distance: 40
+        - _target_: data.datasets.tartanair.TarTanAirDataset
+          split: train
+          TartanAir_DIR: /vast/projects/lingjie6/egocentric-video-model/panxkun/Datasets/tartanair
+          max_distance: 40
   val:
     _target_: data.dynamic_dataloader.DynamicTorchDataset
     num_workers: ${num_workers}
@@ -109,6 +116,14 @@ data:
           split: test
           BEDLAM2_DIR: /vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2
           BEDLAM2_LABEL: /vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2_labels
+        # - _target_: data.datasets.scannet.ScannetDataset
+        #   split: test
+        #   Scannet_DIR: /vast/projects/lingjie6/egocentric-video-model/panxkun/Datasets/ScanNet/scans
+        #   max_distance: 40
+        # - _target_: data.datasets.tartanair.TarTanAirDataset
+        #   split: test
+        #   TartanAir_DIR: /vast/projects/lingjie6/egocentric-video-model/panxkun/Datasets/tartanair
+        #   max_distance: 40
 
 logging:
   log_dir: logs
@@ -198,6 +213,7 @@ checkpoint:
   # resume_checkpoint_path: /home/boaoshi/vggt/training/logs/exp006/ckpts/checkpoint_100.pt
   # resume_checkpoint_path: /home/boaoshi/vggt/training/logs/exp002/ckpts/checkpoint_100.pt
   resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/pretrained_model/vggt/model.pt
+  # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_29_train_smplx_decoder/ckpts/checkpoint_15.pt
   # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_21_vggt_phmr_896to518/ckpts/checkpoint_40.pt
   # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_21_vggt_phmr_896to518/ckpts/checkpoint_60.pt
   # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_19_VGGT_backbone_phmr_decoder/ckpts/checkpoint_40.pt
@@ -242,11 +258,11 @@ optim:
     weight_decay: 0.05
 
   frozen_module_names:
-      - "*aggregator*"  # example, freeze the aggregator
-      - "*camera_head*"
-      - "*point_head*"
-      - "*depth_head*"
-      - "*image_encoder*"
+      # - "*aggregator*"  # example, freeze the aggregator
+      # - "*camera_head*"
+      # - "*point_head*"
+      # - "*depth_head*"
+      # - "*image_encoder*"
       # - "*prompt_encoder*"
       # - "*cam_encoder*"
 
@@ -287,6 +303,9 @@ optim:
         max_norm: 1.0
         norm_type: 2
       - module_name: ["geometry_injector"]
+        max_norm: 1.0
+        norm_type: 2
+      - module_name: ["human_mask_head"]
         max_norm: 1.0
         norm_type: 2
   options:
@@ -333,8 +352,9 @@ model:
     # pretrained: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_08_only_variant_densepose_pretrain/ckpts/checkpoint_10.pt
     # pretrained: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_07_only_variant_densepose_pretrain/ckpts/checkpoint_20.pt
     decoder_depth: 4
-    enable_densepose: False
-    enable_smplx: True
+    enable_densepose: True
+    enable_vggt_mask_encoder: True
+    enable_smplx: False
     enable_invariant_pointmap: False
     decoder_enable_mask: False
 
@@ -345,7 +365,6 @@ model:
       EMBED_DIM: 1024
       MLP_DIM: 1024
       DECODER_DEPTH: 4
-      GEOMETRY_DEPTH: 4
       REGRESSOR_DEPTH: 2
       TRANSFORMER: 'cross-person'
       PROMPT_TYPE: 'prompt'

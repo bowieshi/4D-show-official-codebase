@@ -12,6 +12,8 @@ import math
 import numpy as np
 from typing import Tuple, Type
 from einops import rearrange
+import cv2
+import os
 # from xformers.ops import memory_efficient_attention
 
 from .common import MLPBlock
@@ -21,7 +23,6 @@ class TwoWayTransformer(nn.Module):
     def __init__(
         self,
         depth: int,
-        geometry_depth: int,
         embedding_dim: int,
         num_heads: int,
         mlp_dim: int,
@@ -43,12 +44,10 @@ class TwoWayTransformer(nn.Module):
         """
         super().__init__()
         self.depth = depth
-        self.geometry_depth = geometry_depth
         self.embedding_dim = embedding_dim
         self.num_heads = num_heads
         self.mlp_dim = mlp_dim
         self.layers = nn.ModuleList()
-        self.layers_geometry = nn.ModuleList()
 
         if attention_block == 'twoway':
             attention_block = TwoWayAttentionBlock
@@ -57,17 +56,6 @@ class TwoWayTransformer(nn.Module):
 
         for i in range(depth):
             self.layers.append(
-                attention_block(
-                    embedding_dim=embedding_dim,
-                    num_heads=num_heads,
-                    mlp_dim=mlp_dim,
-                    activation=activation,
-                    attention_downsample_rate=attention_downsample_rate,
-                    skip_first_layer_pe=(i == 0),
-                )
-            )
-        for i in range(self.geometry_depth):
-            self.layers_geometry.append(
                 attention_block(
                     embedding_dim=embedding_dim,
                     num_heads=num_heads,
@@ -86,10 +74,12 @@ class TwoWayTransformer(nn.Module):
     def forward(
         self,
         image_embedding: Tensor,
-        geometry_embeddings_list: list,
         image_pe: Tensor,
+        geometry_embeddings_list: list, 
         point_embedding: Tensor,
-        crossperson: bool
+        crossperson: bool,
+        visualzie_directory: str = None,
+        visualize_attention: bool = False,
     ) -> Tuple[Tensor, Tensor]:
         """
         Args:
@@ -106,29 +96,24 @@ class TwoWayTransformer(nn.Module):
         """
         # BxCxHxW -> BxHWxC == B x N_image_tokens x C
         bs, c, h, w = image_embedding.shape
+        hmr_feature_size= h * w
         image_embedding = image_embedding.flatten(2).permute(0, 2, 1)
         image_pe = image_pe.flatten(2).permute(0, 2, 1)
-        for i in range(len(geometry_embeddings_list)):
-            geometry_embeddings_list[i] = geometry_embeddings_list[i].flatten(2).permute(0, 2, 1)
+        geometry_embeddings_list = [g.flatten(2).permute(0, 2, 1) for g in geometry_embeddings_list]
 
         # Prepare queries
         queries = point_embedding
-        keys_hmr = image_embedding
+        keys = image_embedding
+        # concat keys and geometry embeddings[0]
+        keys = torch.cat((keys, torch.zeros_like(geometry_embeddings_list[0])), dim=1)
+        image_pe = torch.cat((image_pe, torch.zeros_like(geometry_embeddings_list[0])), dim=1)
 
         # Apply transformer blocks and final layernorm
         for i in range(self.depth):
-            queries, keys_hmr = self.layers[i](
+            keys[:, hmr_feature_size:] = geometry_embeddings_list[i]
+            queries, keys = self.layers[i](
                 queries=queries,
-                keys=keys_hmr,
-                query_pe=point_embedding,
-                key_pe=image_pe,
-                crossperson=crossperson,
-            )
-
-            key_geometry = geometry_embeddings_list[i]
-            queries, keys_geometry = self.layers_geometry[i](
-                queries=queries,
-                keys=key_geometry,
+                keys=keys,
                 query_pe=point_embedding,
                 key_pe=image_pe,
                 crossperson=crossperson,
@@ -136,12 +121,12 @@ class TwoWayTransformer(nn.Module):
 
         # Apply the final attention layer from the points to the image
         q = queries + point_embedding
-        k = keys_hmr + image_pe
-        attn_out = self.final_attn_token_to_image(q=q, k=k, v=keys_hmr)
+        k = keys + image_pe
+        attn_out = self.final_attn_token_to_image(q=q, k=k, v=keys)
         queries = queries + attn_out
         queries = self.norm_final_attn(queries)
 
-        return queries, keys_hmr
+        return queries, keys
 
 
 class TwoWayAttentionBlock(nn.Module):
@@ -338,31 +323,62 @@ class Attention(nn.Module):
         self.out_proj = nn.Linear(self.internal_dim, embedding_dim)
 
 
-    def forward(self, q: Tensor, k: Tensor, v: Tensor) -> Tensor:
-        # Project
+    # def forward(self, q: Tensor, k: Tensor, v: Tensor) -> Tensor:
+    #     # Project
+    #     q = self.q_proj(q)
+    #     k = self.k_proj(k)
+    #     v = self.v_proj(v)
+
+    #     B, N, C = q.shape
+
+    #     # (B, N, H, D) → (B, H, N, D)
+    #     q = rearrange(q, "b n (h d) -> b h n d", h=self.num_heads)
+    #     k = rearrange(k, "b n (h d) -> b h n d", h=self.num_heads)
+    #     v = rearrange(v, "b n (h d) -> b h n d", h=self.num_heads)
+
+    #     # Safe attention
+    #     x = F.scaled_dot_product_attention(
+    #         q, k, v,
+    #         dropout_p=0.0,
+    #         is_causal=False
+    #     )
+
+    #     # Merge heads
+    #     x = rearrange(x, "b h n d -> b n (h d)")
+
+    #     return self.out_proj(x)
+    def forward(self, q: Tensor, k: Tensor, v: Tensor, return_attn=False):
+
         q = self.q_proj(q)
         k = self.k_proj(k)
         v = self.v_proj(v)
 
-        B, N, C = q.shape
+        B, Nq, C = q.shape
+        Nk = k.shape[1]
 
-        # (B, N, H, D) → (B, H, N, D)
+        # reshape
         q = rearrange(q, "b n (h d) -> b h n d", h=self.num_heads)
         k = rearrange(k, "b n (h d) -> b h n d", h=self.num_heads)
         v = rearrange(v, "b n (h d) -> b h n d", h=self.num_heads)
 
-        # Safe attention
-        x = F.scaled_dot_product_attention(
-            q, k, v,
-            dropout_p=0.0,
-            is_causal=False
-        )
+        d = q.shape[-1]
 
-        # Merge heads
+        # compute attention
+        attn = torch.matmul(q, k.transpose(-2, -1)) / (d ** 0.5)
+        attn = attn.softmax(dim=-1)
+
+        x = torch.matmul(attn, v)
+
+        # merge heads
         x = rearrange(x, "b h n d -> b n (h d)")
 
-        return self.out_proj(x)
-    
+        out = self.out_proj(x)
+
+        if return_attn:
+            return out, attn
+
+        return out
+
 
 class PositionalEncoding(nn.Module):
     """
