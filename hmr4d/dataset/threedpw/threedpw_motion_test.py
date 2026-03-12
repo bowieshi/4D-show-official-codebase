@@ -1,7 +1,7 @@
 import torch
 from torch.utils import data
 from pathlib import Path
-
+import os
 from hmr4d.utils.pylogger import Log
 from hmr4d.utils.wis3d_utils import make_wis3d, add_motion_as_lines
 from hmr4d.utils.geo_transform import compute_cam_angvel
@@ -23,10 +23,11 @@ class ThreedpwSmplFullSeqDataset(data.Dataset):
 
         # Load evaluation protocol from WHAM labels
         self.threedpw_dir = Path("inputs/3DPW/hmr4d_support")
+        self.dataset_root = Path("/vast/projects/lingjie6/egocentric-video-model/boaoshi/eval_dataset/3DPW")
         # ['vname', 'K_fullimg', 'T_w2c', 'smpl_params', 'gender', 'mask_raw', 'mask_wham', 'img_wh']
-        self.labels = torch.load(self.threedpw_dir / "test_3dpw_gt_labels.pt")
-        self.vid2bbx = torch.load(self.threedpw_dir / "preproc_test_bbx.pt")
-        self.vid2kp2d = torch.load(self.threedpw_dir / "preproc_test_kp2d_v0.pt")
+        self.labels = torch.load(self.threedpw_dir / "test_3dpw_gt_labels.pt", weights_only=False)
+        self.vid2bbx = torch.load(self.threedpw_dir / "preproc_test_bbx.pt", weights_only=False)
+        self.vid2kp2d = torch.load(self.threedpw_dir / "preproc_test_kp2d_v0.pt", weights_only=False)
 
         # Setup dataset index
         self.idx2meta = list(self.labels)
@@ -47,6 +48,14 @@ class ThreedpwSmplFullSeqDataset(data.Dataset):
         vid = self.idx2meta[idx]
         meta = {"dataset_id": self.dataset_name, "vid": vid}
         data.update({"meta": meta})
+
+        images_path = os.path.join(self.dataset_root, "imageFiles", vid[:-2])
+        images_list = []
+        for img_name in sorted(os.listdir(images_path)):
+            if img_name.endswith(".jpg"):
+                img_path = os.path.join(images_path, img_name)
+                images_list.append(img_path)
+        data["images_path"] = images_list
 
         # Add useful data
         label = self.labels[vid]
@@ -72,10 +81,10 @@ class ThreedpwSmplFullSeqDataset(data.Dataset):
         cam_angvel = compute_cam_angvel(data["T_w2c"][:, :3, :3])  # (L, 6)
         data.update({"bbx_xys": bbx_xys, "kp2d": kp2d, "cam_angvel": cam_angvel})
 
-        imgfeat_dir = self.threedpw_dir / "imgfeats/3dpw_test"
-        f_img_dict = torch.load(imgfeat_dir / f"{vid}.pt")
-        f_imgseq = f_img_dict["features"].float()
-        data["f_imgseq"] = f_imgseq  # (F, 1024)
+        # imgfeat_dir = self.threedpw_dir / "imgfeats/3dpw_test"
+        # f_img_dict = torch.load(imgfeat_dir / f"{vid}.pt")
+        # f_imgseq = f_img_dict["features"].float()
+        # data["f_imgseq"] = f_imgseq  # (F, 1024)
 
         # to render a video
         vname = label["vname"]
@@ -117,6 +126,7 @@ class ThreedpwSmplFullSeqDataset(data.Dataset):
 
     def _process_data(self, data):
         length = data["length"]
+        assert length == len(data["images_path"]), f"Length mismatch: {length} vs {len(data['images_path'])}"
         data["K_fullimg"] = data["K_fullimg"][None].repeat(length, 1, 1)
 
         if self.skip_invalid:  # Drop all invalid frames
@@ -129,7 +139,8 @@ class ThreedpwSmplFullSeqDataset(data.Dataset):
             data["bbx_xys"] = data["bbx_xys"][mask].clone()
             data["kp2d"] = data["kp2d"][mask].clone()
             data["cam_angvel"] = data["cam_angvel"][mask].clone()
-            data["f_imgseq"] = data["f_imgseq"][mask].clone()
+            # data["f_imgseq"] = data["f_imgseq"][mask].clone()
+            data["images_path"] = [data["images_path"][i] for i in range(len(mask)) if mask[i]]
             data["flip_test"] = {k: v[mask].clone() for k, v in data["flip_test"].items()}
 
         return data
@@ -151,3 +162,10 @@ MainStore.store(
     node=builds(ThreedpwSmplFullSeqDataset, flip_test=False),
     group="test_datasets/3dpw",
 )
+
+if __name__ == "__main__":
+    # Quick test
+    dataset = ThreedpwSmplFullSeqDataset()
+    for i in range(len(dataset)):
+        data = dataset[i]
+        print(data["meta"])

@@ -1,6 +1,7 @@
 from pathlib import Path
 import numpy as np
 import torch
+import os
 from torch.utils import data
 from hmr4d.utils.pylogger import Log
 
@@ -46,8 +47,9 @@ class RichSmplFullSeqDataset(data.Dataset):
 
         # Load evaluation protocol from WHAM labels
         self.rich_dir = Path("inputs/RICH/hmr4d_support")
-        self.labels = torch.load(self.rich_dir / "rich_test_labels.pt")
-        self.preproc_data = torch.load(self.rich_dir / "rich_test_preproc.pt")
+        self.labels = torch.load(self.rich_dir / "rich_test_labels.pt", weights_only=False)
+        self.preproc_data = torch.load(self.rich_dir / "rich_test_preproc.pt", weights_only=False)
+        self.dataset_root = Path("/vast/projects/lingjie6/egocentric-video-model/boaoshi/eval_dataset/RICH")
         vids = select_subset(self.labels, vid_presets)
 
         # Setup dataset index
@@ -75,6 +77,17 @@ class RichSmplFullSeqDataset(data.Dataset):
         vid, start, end = self.idx2meta[idx]
         label = self.labels[vid]
         preproc_data = self.preproc_data[vid]
+
+        print(f"Loading {vid}, frames {start} to {end} ...")
+
+        images_path = os.path.join(self.dataset_root, vid)
+        images_list = []
+        print("images_path: ", images_path)
+        for img_name in sorted(os.listdir(images_path)):
+            if img_name.endswith(".jpeg"):
+                img_path = os.path.join(images_path, img_name)
+                images_list.append(img_path)
+        data["images_path"] = images_list[start:end]
 
         length = end - start
         meta = {"dataset_id": "RICH", "vid": vid, "vid-start-end": (start, end)}
@@ -158,9 +171,10 @@ class RichSmplFullSeqDataset(data.Dataset):
             # --- dataset specific
             "model": "smplx",
             "gender": data["gender"],
-            "gt_smpl_params": data["gt_smpl_params"],
+            "smpl_params": data["gt_smpl_params"],
             "T_w2ay": T_w2ay,  # (4, 4)
             "T_w2c": data["T_w2c"],  # (4, 4)
+            "images_path": data["images_path"],
         }
         return data
 

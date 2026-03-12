@@ -1,6 +1,7 @@
 from pathlib import Path
 import numpy as np
 import torch
+import os
 from torch.utils import data
 from hmr4d.utils.pylogger import Log
 from hmr4d.utils.wis3d_utils import make_wis3d, add_motion_as_lines
@@ -32,11 +33,13 @@ class EmdbSmplFullSeqDataset(data.Dataset):
 
         # Load evaluation protocol from WHAM labels
         tic = Log.time()
+
+        self.dataset_root = Path("/vast/projects/lingjie6/egocentric-video-model/boaoshi/eval_dataset/EMDB")
         self.emdb_dir = Path("inputs/EMDB/hmr4d_support")
         # 'name', 'gender', 'smpl_params', 'mask', 'K_fullimg', 'T_w2c', 'bbx_xys', 'kp2d', 'features'
-        self.labels = torch.load(self.emdb_dir / "emdb_vit_v4.pt")
-        self.cam_traj = torch.load(self.emdb_dir / "emdb_dpvo_traj.pt")  # estimated with DPVO
-
+        self.labels = torch.load(self.emdb_dir / "emdb_vit_v4.pt", weights_only=False)
+        self.cam_traj = torch.load(self.emdb_dir / "emdb_dpvo_traj.pt", weights_only=False)  # estimated with DPVO
+        
         # Setup dataset index
         self.idx2meta = []
         for vid in VID_PRESETS[split]:
@@ -60,6 +63,19 @@ class EmdbSmplFullSeqDataset(data.Dataset):
         length = end - start
         meta = {"dataset_id": self.dataset_id, "vid": vid, "vid-start-end": (start, end)}
         data.update({"meta": meta, "length": length})
+
+        P_number = vid.split("_")[0]
+        seq_name = "_".join(vid.split("_")[1:])
+        print("vid: ", vid)
+        print("start-end: ", start, end)
+
+        images_path = os.path.join(self.dataset_root, P_number, seq_name, "images")
+        images_list = []
+        for img_name in sorted(os.listdir(images_path)):
+            if img_name.endswith(".jpg"):
+                img_path = os.path.join(images_path, img_name)
+                images_list.append(img_path)
+        data["images_path"] = images_list
 
         label = self.labels[vid]
 

@@ -2,7 +2,7 @@ defaults:
   - default_dataset.yaml
 
 # exp_name: exp_22_vggt_phmr_896to518_w_chamfer
-exp_name: exp_31_train_vggt_backbone_scannet_tartanair
+exp_name: exp_31_train_vggt_backbone_scannet_tartanair_weighted
 img_size: 518
 num_workers: 8
 seed_value: 42
@@ -27,6 +27,8 @@ data:
     max_img_per_gpu: ${max_img_per_gpu}
     shuffle: False
     common_config:
+      dataset_sample_weights: [0.5, 0.3, 0.2]
+      # dataset_sample_weights: [0.0, 0.5, 0.5]
       img_nums: [5, 5]
       img_size: ${img_size}
       patch_size: ${patch_size}
@@ -203,7 +205,7 @@ logging:
 
 checkpoint:
   save_dir: logs/${exp_name}/ckpts
-  save_freq: 5
+  save_freq: 2
   # resume_checkpoint_path: null
   # dinov2_vitg14_pretrain.pth  dinov2_vitl14_pretrain.pth  vdpm_model.pt
   # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_07_only_variant_densepose_pretrain/ckpts/checkpoint_20.pt
@@ -242,7 +244,7 @@ loss:
   densepose:
     weight: 1.0
     gradient_loss_fn: "none"
-    valid_range: 0.98
+    valid_range: -1.0
   smplx:
     weight: 1.0
   track: null
@@ -354,10 +356,14 @@ model:
     # pretrained: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_07_only_variant_densepose_pretrain/ckpts/checkpoint_20.pt
     decoder_depth: 4
     enable_densepose: True
+    
     enable_smplx: False
+
     enable_invariant_pointmap: False
     decoder_enable_mask: False
-
+    stage: "pretrain"
+    enable_vggt_mask_encoder: False
+    
     smplx_cfg:
       BACKBONE: 'dinov2_vitl14'
       IMG_SIZE: 896

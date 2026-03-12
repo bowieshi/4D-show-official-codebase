@@ -1,16 +1,17 @@
-import hydra
+# import hydra
 import pytorch_lightning as pl
 from omegaconf import DictConfig, OmegaConf
 from pytorch_lightning.callbacks.checkpoint import Checkpoint
-
+import sys
+import torch
+sys.path.append("/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR")  # Add parent directory to sys.path
 from hmr4d.utils.pylogger import Log
 from hmr4d.configs import register_store_gvhmr
 from hmr4d.utils.vis.rich_logger import print_cfg
 from hmr4d.utils.net_utils import load_pretrained_model, get_resume_ckpt_path
 
-import sys
-sys.path.append("/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR")  # Add parent directory to sys.path
-from ..inference.inference_util import *
+from inference.inference import inference_sequence
+from inference.inference_util import load_model
 
 class VGGTLightningWrapper(pl.LightningModule):
 
@@ -19,6 +20,7 @@ class VGGTLightningWrapper(pl.LightningModule):
 
         # instantiate your original model
         self.model = model
+        self.test_step = self.predict_step = self.validation_step
 
         # evaluation only, no optimizer needed
         self.save_hyperparameters()
@@ -32,29 +34,96 @@ class VGGTLightningWrapper(pl.LightningModule):
             "bbx_xys": (F, 3)
             "K_fullimg": (F, 3, 3)
             "cam_angvel": (F, 3)
-            "f_imgseq": (F, 3, 256, 256)
+            "images_path": (F, )
         }
 
         """
-        # ROPE inference
         batch = {
             "length": data["length"][None],
-            "obs": normalize_kp2d(data["kp2d"], data["bbx_xys"])[None],
             "bbx_xys": data["bbx_xys"][None],
             "K_fullimg": data["K_fullimg"][None],
             "cam_angvel": data["cam_angvel"][None],
-            "f_imgseq": data["f_imgseq"][None],
+            "images_path": [data["images_path"]],
         }
-        batch = {k: v.cuda() for k, v in batch.items()}
-        outputs = self.pipeline.forward(batch, train=False, postproc=True, static_cam=static_cam)
-
-        pred = {
-            "smpl_params_global": {k: v[0] for k, v in outputs["pred_smpl_params_global"].items()},
-            "smpl_params_incam": {k: v[0] for k, v in outputs["pred_smpl_params_incam"].items()},
-            "K_fullimg": data["K_fullimg"],
-            "net_outputs": outputs,  # intermediate outputs
-        }
+        pred = inference_sequence(self.model, batch)
         return pred
+    
+    def validation_step(self, batch, batch_idx, dataloader_idx=0):
+        return self.predict(batch)
+
+
+    # def validation_step(self, batch, batch_idx, dataloader_idx=0):
+    #     # Options & Check
+    #     do_postproc = self.trainer.state.stage == "test"  # Only apply postproc in test
+    #     do_flip_test = "flip_test" in batch
+    #     do_postproc_not_flip_test = do_postproc and not do_flip_test  # later pp when flip_test
+    #     assert batch["B"] == 1, "Only support batch size 1 in evalution."
+
+    #     # ROPE inference
+    #     obs = normalize_kp2d(batch["kp2d"], batch["bbx_xys"])
+    #     if "mask" in batch:
+    #         obs[0, ~batch["mask"][0]] = 0
+
+    #     batch_ = {
+    #         "length": batch["length"],
+    #         "obs": obs,
+    #         "bbx_xys": batch["bbx_xys"],
+    #         "K_fullimg": batch["K_fullimg"],
+    #         "cam_angvel": batch["cam_angvel"],
+    #         "f_imgseq": batch["f_imgseq"],
+    #     }
+    #     outputs = self.pipeline.forward(batch_, train=False, postproc=do_postproc_not_flip_test)
+    #     outputs["pred_smpl_params_global"] = {k: v[0] for k, v in outputs["pred_smpl_params_global"].items()}
+    #     outputs["pred_smpl_params_incam"] = {k: v[0] for k, v in outputs["pred_smpl_params_incam"].items()}
+
+    #     if do_flip_test:
+    #         flip_test = batch["flip_test"]
+    #         obs = normalize_kp2d(flip_test["kp2d"], flip_test["bbx_xys"])
+    #         if "mask" in batch:
+    #             obs[0, ~batch["mask"][0]] = 0
+
+    #         batch_ = {
+    #             "length": batch["length"],
+    #             "obs": obs,
+    #             "bbx_xys": flip_test["bbx_xys"],
+    #             "K_fullimg": batch["K_fullimg"],
+    #             "cam_angvel": flip_test["cam_angvel"],
+    #             "f_imgseq": flip_test["f_imgseq"],
+    #         }
+    #         flipped_outputs = self.pipeline.forward(batch_, train=False)
+
+    #         # First update incam results
+    #         flipped_outputs["pred_smpl_params_incam"] = {
+    #             k: v[0] for k, v in flipped_outputs["pred_smpl_params_incam"].items()
+    #         }
+    #         smpl_params1 = outputs["pred_smpl_params_incam"]
+    #         smpl_params2 = flip_smplx_params(flipped_outputs["pred_smpl_params_incam"])
+
+    #         smpl_params_avg = smpl_params1.copy()
+    #         smpl_params_avg["betas"] = (smpl_params1["betas"] + smpl_params2["betas"]) / 2
+    #         smpl_params_avg["body_pose"] = avg_smplx_aa(smpl_params1["body_pose"], smpl_params2["body_pose"])
+    #         smpl_params_avg["global_orient"] = avg_smplx_aa(
+    #             smpl_params1["global_orient"], smpl_params2["global_orient"]
+    #         )
+    #         outputs["pred_smpl_params_incam"] = smpl_params_avg
+
+    #         # Then update global results
+    #         outputs["pred_smpl_params_global"]["betas"] = smpl_params_avg["betas"]
+    #         outputs["pred_smpl_params_global"]["body_pose"] = smpl_params_avg["body_pose"]
+
+    #         # Finally, apply postprocess
+    #         if do_postproc:
+    #             # temporarily recover the original batch-dim
+    #             outputs["pred_smpl_params_global"] = {k: v[None] for k, v in outputs["pred_smpl_params_global"].items()}
+    #             outputs["pred_smpl_params_global"]["transl"] = pp_static_joint(outputs, self.pipeline.endecoder)
+    #             body_pose = process_ik(outputs, self.pipeline.endecoder)
+    #             outputs["pred_smpl_params_global"] = {k: v[0] for k, v in outputs["pred_smpl_params_global"].items()}
+
+    #             outputs["pred_smpl_params_global"]["body_pose"] = body_pose[0]
+    #             # outputs["pred_smpl_params_incam"]["body_pose"] = body_pose[0]
+
+    #     return outputs
+
 
 def get_callbacks(cfg: DictConfig) -> list:
     """Parse and instantiate all the callbacks in the config."""
@@ -88,7 +157,8 @@ def train(cfg: DictConfig) -> None:
 
     model_cfg_path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/default.yaml"
     model_cfg = OmegaConf.load(model_cfg_path)
-    model = load_model(cfg.ckpt_path, model_cfg.model.cfg)
+    path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_29_train_smplx_decoder/ckpts/checkpoint_30.pt"
+    model = load_model(path, model_cfg.model.cfg)
     pl_model = VGGTLightningWrapper(model)
     # if cfg.ckpt_path is not None:
     #     load_pretrained_model(model, cfg.ckpt_path)
@@ -133,7 +203,11 @@ def main(cfg) -> None:
     print_cfg(cfg, use_rich=True)
     train(cfg)
 
-
+from hydra.core.global_hydra import GlobalHydra
 if __name__ == "__main__":
     register_store_gvhmr()
+    if GlobalHydra.instance().is_initialized():
+        GlobalHydra.instance().clear()
     main()
+
+# python gvhmr_tools/train_vggt.py global/task=gvhmr/test_3dpw exp=gvhmr/mixed/mixed

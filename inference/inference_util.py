@@ -15,6 +15,8 @@ from sam2.sam2_video_predictor import SAM2VideoPredictor
 import logging
 from huggingface_hub import hf_hub_download
 from torch.amp import autocast
+import sys
+sys.path.append("/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/inference")  # Add parent directory to sys.path
 
 from vggt.dpm.model import VDPM
 from vggt.models.vggt import VGGT
@@ -76,7 +78,7 @@ def quat_to_aa(quaternion: torch.Tensor) -> torch.Tensor:
     axis_angle[:, 2] = z * k
     return axis_angle
 
-def load_model(checkpoint_path=None, cfg=None):
+def load_model(checkpoint_path=None, cfg=None, mode="inference"):
     """
     Load the trained model.
     Supports loading from local path OR automatic download from Hugging Face.
@@ -84,7 +86,7 @@ def load_model(checkpoint_path=None, cfg=None):
     
     logger.info("Creating model...")
     # model = VDPM(cfg)
-    model = VGGT(cfg)
+    model = VGGT(cfg, mode=mode)
 
     # if checkpoint_path is None:
     #     logger.info(f"No checkpoint_path provided. Downloading default model from HuggingFace")
@@ -900,6 +902,127 @@ def extract_frames_from_video(video_path, fps, start_idx=None, end_idx=None):
     return frames
 
 
+def segment_human_with_bbx(frames, bbx, sam2_model="facebook/sam2-hiera-large"):
+    """
+    Segment human using provided bounding boxes + SAM2 video segmentation
+
+    Args:
+        frames: List of RGB frames (numpy arrays)
+        bbx: (num_frames, 4) normalized xyxy bounding boxes
+        sam2_model: SAM2 model name
+
+    Returns:
+        human_masks: (1, num_frames, H, W) boolean masks
+    """
+    num_frames = len(frames)
+    frame_height, frame_width = frames[0].shape[:2]
+
+    logger.info(f"Segmenting human from {num_frames} frames using provided bounding boxes")
+
+    # Step 1: Save frames to temporary directory
+    temp_dir = tempfile.mkdtemp()
+
+    try:
+        for i, frame in enumerate(frames):
+            frame_path = os.path.join(temp_dir, f"{i:08d}.jpg")
+            frame_bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+            cv2.imwrite(frame_path, frame_bgr)
+
+        # Step 2: Initialize SAM2
+        predictor = SAM2VideoPredictor.from_pretrained(sam2_model)
+        inference_state = predictor.init_state(video_path=temp_dir)
+        predictor.reset_state(inference_state)
+
+        ann_obj_id = 0
+
+        # Step 3: Add box prompts for each frame
+        for frame_idx in range(num_frames):
+
+            x1, y1, x2, y2 = bbx[frame_idx]
+
+            box_pixel = [
+                x1 * frame_width,
+                y1 * frame_height,
+                x2 * frame_width,
+                y2 * frame_height
+            ]
+
+            predictor.add_new_points_or_box(
+                inference_state=inference_state,
+                frame_idx=frame_idx,
+                obj_id=ann_obj_id,
+                box=box_pixel,
+            )
+
+        # Step 4: Propagate segmentation
+        masks = []
+
+        for out_frame_idx, out_obj_ids, out_mask_logits in predictor.propagate_in_video(inference_state):
+
+            mask = (out_mask_logits[ann_obj_id] > 0.0).squeeze(0).cpu().numpy()
+
+            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+            mask = cv2.dilate(mask.astype(np.uint8), kernel, iterations=5)
+            mask = mask.astype(bool)
+
+            masks.append(mask)
+
+        del predictor
+        torch.cuda.empty_cache()
+
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+    # Step 5: Convert output
+    human_masks = torch.tensor(np.stack(masks)).unsqueeze(0)
+
+    logger.info(f"Segmentation completed")
+    logger.info(f"human_masks: {human_masks.shape}")
+
+    return human_masks
+
+def process_images_list(images_path_list, human_bbx, target_size=518, yolo_ckpt="yolo11n.pt", sam2_model="facebook/sam2-hiera-large"):
+    """Process video by extracting frames at specified fps
+
+    Args:
+        images_path_list: List of paths to image files
+        fps: Target fps for frame extraction
+        human_idx: Human index for segmentation
+        target_size: Target size for frame processing (default: 518)
+        bbox_scale: Scale factor for bounding box size (default: 1.0)
+        start_idx: Start frame index (default: None, process from beginning)
+        end_idx: End frame index (default: None, process to end)
+        original_fps: Original fps of the image sequence (default: 30.0, used only for directory input)
+        yolo_ckpt: Path to YOLO checkpoint
+        sam2_model: SAM2 model name
+    """
+    # Step 1: Extract frames
+    frames = []
+    origin_size = None
+    for i in range(len(images_path_list)):
+        image_path = images_path_list[i]
+        if not os.path.exists(image_path):
+            raise FileNotFoundError(f"Image file not found: {image_path}")
+        frame = cv2.imread(image_path)
+        frames.append(frame)
+        if origin_size is None:
+            origin_size = frame.shape[:2]  # (H, W)
+    
+    num_frames = len(frames)
+    human_masks = segment_human_with_bbx(frames, human_bbx, sam2_model=sam2_model)
+    # frame: (1, num_frames, 3, H, W)
+    # human_boxes: (1, num_frames, 4) in xyxy format ranging from 0 to 1
+    # human_masks: (1, num_frames, H, W)
+
+    # Step 3: Resize frames
+    rgbs = resize_frames(frames, target_size)
+
+    return {
+        'images': rgbs,
+        'human_masks': human_masks,
+        'origin_size': origin_size
+    }
+
 def process_video(video_path, fps, human_idx, target_size=518, bbox_scale=1.0, start_idx=None, end_idx=None, original_fps=30.0, yolo_ckpt="yolo11n.pt", sam2_model="facebook/sam2-hiera-large"):
     """Process video by extracting frames at specified fps
 
@@ -945,15 +1068,10 @@ def process_video(video_path, fps, human_idx, target_size=518, bbox_scale=1.0, s
     }
 
 
-def run_inference(vdpm_model, data_dict, device, chunk_size=30):
+def run_inference(vdpm_model, data_dict, device, chunk_size=30, use_gt_intri=False, fix_cam=False):
     """Run inference on the loaded scene data - processed for single human"""
     seq_name = data_dict['seq_name']
     rgbs = data_dict['images'].to(device)
-    # [1, num_frames, 3, 256, 256]
-    human_patches = data_dict['human_patches'].to(device)
-    # [1, num_frames, 3]
-    bbox_info = data_dict['bbox_info'].to(device)
-    selected_views = data_dict['selected_views']
 
     total_frames = rgbs.shape[0]
     human_idx = 0
@@ -970,8 +1088,7 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30):
     }
 
     # Process frames in chunks
-    num_chunks = (total_frames + chunk_size -
-                  1) // chunk_size  # Ceiling division
+    num_chunks = (total_frames + chunk_size - 1) // chunk_size  # Ceiling division
     for chunk_idx in range(num_chunks):
         start_idx = chunk_idx * chunk_size
         end_idx = min(start_idx + chunk_size, total_frames)
@@ -979,66 +1096,54 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30):
         # Extract chunk data
         rgbs_chunk = rgbs[start_idx:end_idx]  # [chunk_frames, 3, H, W]
         # [chunk_frames, 3, 256, 256]
-        human_patches_chunk = human_patches[human_idx, start_idx:end_idx]
-        bbox_info_chunk = bbox_info[human_idx, start_idx:end_idx]  # [chunk_frames, 3]
         human_masks_chunk = data_dict['human_masks'][human_idx, start_idx:end_idx]  # [chunk_frames, H, W]
 
         # Add batch dimension for model input
-        rgbs_batched = rgbs_chunk.unsqueeze(
-            0)  # [1, chunk_frames, 3, H, W]
-        human_patches_single = human_patches_chunk.unsqueeze(
-            0).to(torch.bfloat16)  # [1, chunk_frames, 3, 256, 256]
-        bbox_info_single = bbox_info_chunk.unsqueeze(
-            0)  # [1, chunk_frames, 3]
+        rgbs_batched = rgbs_chunk.unsqueeze(0)  # [1, chunk_frames, 3, H, W]
         human_masks_single = human_masks_chunk.unsqueeze(0)  # [1, chunk_frames, H, W]
 
         input_dict = {
-            "images": rgbs_batched,
-            # "human_patches": human_patches_single,
-            # "bbox_info": bbox_info_single,
-            "human_mask_list": human_masks_single
+            "images": rgbs_batched.to(device),
+            "human_mask_list": human_masks_single.to(device)
         }
 
         vdpm_model.eval()
         with torch.no_grad():
             with autocast('cuda'):
-                predictions = vdpm_model.inference(input_dict)
+                predictions = vdpm_model.inference(input_dict, use_gt_intri=use_gt_intri)
             pointmaps_variant, pointmaps_variant_conf = predictions["pointmaps_variant"], predictions["pointmaps_variant_conf"]
             pose_enc = predictions["pose_enc"]
+            image_hw = rgbs_chunk.shape[2:]  # (H, W)
+            extrinsics, intrinsics = pose_encoding_to_extri_intri(pose_enc, image_size_hw=image_hw, pose_encoding_type="absT_quaR_FoV", build_intrinsics=True)
+            
             if "densepose_maps_variant_list" in predictions:
                 dp_map, dp_map_conf = predictions["densepose_maps_variant_list"], predictions["densepose_maps_conf_variant_list"]
             if "smplx_params" in predictions:
-                smplx_params_145, scale = predictions["smplx_params"], predictions["scale"]
+                smplx_params_145 = predictions["smplx_params"]
+                scale = predictions["scale"]
                 scale = torch.mean(scale).item()  # Get scalar value from tensor
                 pointmaps_variant = pointmaps_variant * scale
+                extrinsics[:, :, :, 3] = extrinsics[:,:, :, 3] * scale  # Scale the translation part of extrinsics
                 smplx_params_184 = smplx_params_from145_to184(smplx_params_145.reshape(-1, 145)) # (N*S, 184)
                 pose_aa, trans_cam, betas = smplx_params_184[:, :165], smplx_params_184[:, 165:168], smplx_params_184[:, 168:178]
-            image_hw = rgbs_chunk.shape[2:]  # (H, W)
-            extrinsics, intrinsics = pose_encoding_to_extri_intri(pose_enc, image_size_hw=image_hw, pose_encoding_type="absT_quaR_FoV", build_intrinsics=True)
-            print("extrinsics: ", extrinsics.shape, "intrinsics: ", intrinsics.shape)
-            extrinsics[:, :, :, 3] = extrinsics[:,:, :, 3] * scale  # Scale the translation part of extrinsics
+            else:
+                pose_aa, trans_cam, betas = torch.zeros(extrinsics.shape[1], 165), torch.zeros(extrinsics.shape[1], 3), torch.zeros(extrinsics.shape[1], 10)
+                scale = 1.0
+            
             # extrinsic: [1, chunk_frames, 3, 4]
             # make it [1, chunk_frames, 4, 4] by adding [0, 0, 0, 1] row
-            bottom_row = torch.tensor([0, 0, 0, 1], device=extrinsics.device).view(
-                1, 1, 1, 4).expand(1, extrinsics.shape[1], 1, 4)  # [1, chunk_frames, 1, 4]
+            bottom_row = torch.tensor([0, 0, 0, 1], device=extrinsics.device).view(1, 1, 1, 4).expand(1, extrinsics.shape[1], 1, 4)  # [1, chunk_frames, 1, 4]
             extrinsics = torch.cat([extrinsics, bottom_row], dim=2)  #
+
             # Store chunk predictions (remove batch dimension and move to CPU)
-            # chunk_results['depth_map'].append(
-            #     predictions["depth_map"].squeeze(0).cpu())  # [chunk_frames, H, W, 1]
-            chunk_results['point_map'].append(
-                pointmaps_variant.squeeze(0).cpu())  # [chunk_frames, H, W, 3]
-            chunk_results['extrinsics'].append(
-                extrinsics.squeeze(0).cpu())  # [chunk_frames, 4, 4]
-            chunk_results['pred_intrinsics'].append(
-                intrinsics.squeeze(0).cpu())  # [chunk_frames, 3, 3]
-            chunk_results['point_map_conf'].append(
-                pointmaps_variant_conf.squeeze(0).cpu())  # [chunk_frames, H, W, 1]
-            chunk_results['pred_pose_aa'].append(
-                pose_aa.cpu())  # [chunk_frames, 165]
-            chunk_results['pred_trans_cam'].append(
-                trans_cam.cpu())  # [chunk_frames, 3]
-            chunk_results['pred_betas'].append(
-                betas.cpu())  # [chunk_frames, 10]
+            # chunk_results['depth_map'].append(predictions["depth"].squeeze(0).cpu())  # [chunk_frames, H, W, 1]
+            chunk_results['point_map'].append(pointmaps_variant.squeeze(0).cpu())  # [chunk_frames, H, W, 3]
+            chunk_results['extrinsics'].append(extrinsics.squeeze(0).cpu())  # [chunk_frames, 4, 4]
+            chunk_results['pred_intrinsics'].append(intrinsics.squeeze(0).cpu())  # [chunk_frames, 3, 3]
+            chunk_results['point_map_conf'].append(pointmaps_variant_conf.squeeze(0).cpu())  # [chunk_frames, H, W, 1]
+            chunk_results['pred_pose_aa'].append(pose_aa.cpu())  # [chunk_frames, 165]
+            chunk_results['pred_trans_cam'].append(trans_cam.cpu())  # [chunk_frames, 3]
+            chunk_results['pred_betas'].append(betas.cpu())  # [chunk_frames, 10]
 
     # Concatenate all chunk results
     human_result = {}
@@ -1068,13 +1173,11 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30):
 
     # Add metadata
     main_result['seq_name'] = seq_name
-    main_result['selected_views'] = selected_views
+    main_result['selected_views'] = torch.arange(total_frames)  # Assuming all frames are selected
     # Add original RGB images for point cloud coloring
     main_result['rgb_images'] = data_dict['images'].cpu()
     # Add human segmentation masks for point cloud separation
     main_result['human_masks'] = data_dict['human_masks']
-    # Add human bounding boxes for visualization
-    main_result['human_boxes'] = data_dict['human_boxes']
     return main_result
 
 def generate_mixed_geometries_in_memory(results, body_models_path="body_models/", fps=6, conf_thres=0.1):
@@ -1112,7 +1215,6 @@ def generate_mixed_geometries_in_memory(results, body_models_path="body_models/"
 
 
     intrinsics = results['pred_intrinsics']  # [S, 3, 3]
-    selected_views = results['selected_views']
     rgb_images = results['rgb_images']  # [S, 3, H, W]
     # [S, H, W, 1] - same fps as point_map
     depth_conf_original = results['depth_conf']

@@ -33,7 +33,7 @@ from hmr4d.utils.net_utils import repeat_to_max_len, gaussian_smooth
 from hmr4d.utils.geo.hmr_global import rollout_vel, get_static_joint_mask
 
 
-class MetricMocap(pl.Callback):
+class RichMetricMocap(pl.Callback):
     def __init__(self):
         super().__init__()
         # vid->result
@@ -81,7 +81,7 @@ class MetricMocap(pl.Callback):
     def on_predict_batch_end(self, trainer, pl_module, outputs, batch, batch_idx, dataloader_idx=0):
         """The behaviour is the same for val/test/predict"""
         assert batch["B"] == 1
-        dataset_id = batch["meta"][0]["dataset_id"]
+        dataset_id = batch["meta"]["dataset_id"]
         if dataset_id != "RICH":
             return
 
@@ -91,14 +91,14 @@ class MetricMocap(pl.Callback):
         self.J_regressor = self.J_regressor.cuda()
         self.smplx2smpl = self.smplx2smpl.cuda()
 
-        vid = batch["meta"][0]["vid"]
-        seq_length = batch["length"][0].item()
-        gender = batch["gender"][0]
-        T_w2ay = batch["T_w2ay"][0]
-        T_w2c = batch["T_w2c"][0]
+        vid = batch["meta"]["vid"]
+        seq_length = batch["length"]
+        gender = batch["gender"]
+        T_w2ay = batch["T_w2ay"].cuda()
+        T_w2c = batch["T_w2c"].cuda()
 
         # Groundtruth (world, cam)
-        target_w_params = {k: v[0] for k, v in batch["gt_smpl_params"].items()}
+        target_w_params = {k: v.cuda() for k, v in batch["smpl_params"].items()}
         target_w_output = self.smplx_model[gender](**target_w_params)
         target_w_verts = torch.stack([torch.matmul(self.smplx2smpl, v_) for v_ in target_w_output.vertices])
         target_c_verts = apply_T_on_points(target_w_verts, T_w2c)
@@ -112,6 +112,8 @@ class MetricMocap(pl.Callback):
 
         # + Prediction -> Metric
         # 1. cam
+        outputs["pred_smpl_params_incam"] = {k: v.cuda() for k, v in outputs["pred_smpl_params_incam"].items()}
+
         pred_smpl_params_incam = outputs["pred_smpl_params_incam"]
         smpl_out = self.smplx_model["neutral"](**pred_smpl_params_incam)
         pred_c_verts = torch.stack([torch.matmul(self.smplx2smpl, v_) for v_ in smpl_out.vertices])
@@ -119,6 +121,7 @@ class MetricMocap(pl.Callback):
         offset = pred_c_j3d[..., [1, 2], :].mean(-2, keepdim=True)  # (L, 1, 3)
 
         # 2. ay
+        outputs["pred_smpl_params_global"] = {k: v.cuda() for k, v in outputs["pred_smpl_params_global"].items()}
         pred_smpl_params_global = outputs["pred_smpl_params_global"]
         smpl_out = self.smplx_model["neutral"](**pred_smpl_params_global)
         pred_ay_verts = torch.stack([torch.matmul(self.smplx2smpl, v_) for v_ in smpl_out.vertices])
@@ -134,6 +137,7 @@ class MetricMocap(pl.Callback):
         camcoord_metrics = compute_camcoord_metrics(batch_eval)
         for k in camcoord_metrics:
             self.metric_aggregator[k][vid] = as_np_array(camcoord_metrics[k])
+            print("[Seq Metric] ", k, camcoord_metrics[k].mean().item(), " for ", vid)
 
         batch_eval = {
             "pred_j3d_glob": pred_ay_j3d,
@@ -144,6 +148,7 @@ class MetricMocap(pl.Callback):
         global_metrics = compute_global_metrics(batch_eval)
         for k in global_metrics:
             self.metric_aggregator[k][vid] = as_np_array(global_metrics[k])
+            print("[Seq Metric] ", k, global_metrics[k].mean().item(), " for ", vid)
 
         if False:  # global wi3d debug
             wis3d = make_wis3d(name="debug-metric-global")
@@ -336,9 +341,9 @@ class MetricMocap(pl.Callback):
             writer.close()
 
     # ================== Epoch Summary  ================== #
-    def on_predict_epoch_end(self, trainer, pl_module):
+    def on_predict_epoch_end(self):
         """Without logger"""
-        local_rank, world_size = trainer.local_rank, trainer.world_size
+        local_rank, world_size = 0, 1
         monitor_metric = "mpjpe"
 
         # Reduce metric_aggregator across all processes
@@ -361,7 +366,7 @@ class MetricMocap(pl.Callback):
         mm_per_seq = {k: v.mean() for k, v in self.metric_aggregator[monitor_metric].items()}
         if len(mm_per_seq) > 0:
             sorted_mm_per_seq = sorted(mm_per_seq.items(), key=lambda x: x[1], reverse=True)
-            n_worst = 5 if trainer.state.stage == "validate" else len(sorted_mm_per_seq)
+            n_worst = len(sorted_mm_per_seq)
             if local_rank == 0:
                 Log.info(
                     f"monitored metric {monitor_metric} per sequence\n"
@@ -375,15 +380,15 @@ class MetricMocap(pl.Callback):
             Log.info(f"[Metrics] RICH:\n" + "\n".join(f"{k}: {v:.1f}" for k, v in metrics_avg.items()) + "\n------")
 
         # save to logger if available
-        if pl_module.logger is not None:
-            cur_epoch = pl_module.current_epoch
-            for k, v in metrics_avg.items():
-                pl_module.logger.log_metrics({f"val_metric_RICH/{k}": v}, step=cur_epoch)
+        # if pl_module.logger is not None:
+        #     cur_epoch = pl_module.current_epoch
+        #     for k, v in metrics_avg.items():
+        #         pl_module.logger.log_metrics({f"val_metric_RICH/{k}": v}, step=cur_epoch)
 
         # reset
         for k in self.metric_aggregator:
             self.metric_aggregator[k] = {}
 
 
-rich_node = builds(MetricMocap)
-MainStore.store(name="metric_rich", node=rich_node, group="callbacks", package="callbacks.metric_rich")
+# rich_node = builds(MetricMocap)
+# MainStore.store(name="metric_rich", node=rich_node, group="callbacks", package="callbacks.metric_rich")

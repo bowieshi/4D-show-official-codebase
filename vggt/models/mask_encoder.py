@@ -41,7 +41,7 @@ class MaskEncoder(nn.Module):
         
         mask_in_chans = 16  # same as in SAM
         self.mask_input_size = (4 * image_embedding_size[0], 4 * image_embedding_size[1])
-        self.zero_conv = nn.Conv2d(embed_dim, embed_dim, kernel_size=1)
+        self.zero_conv = nn.Conv2d(mask_in_chans, embed_dim, kernel_size=1)
         self.mask_downscaling = nn.Sequential(
             nn.Conv2d(1, mask_in_chans // 4, kernel_size=2, stride=2),
             LayerNorm2d(mask_in_chans // 4),
@@ -51,13 +51,17 @@ class MaskEncoder(nn.Module):
             nn.GELU(),
             self.zero_conv, 
         )
+        self.no_mask_embed = nn.Embedding(1, embed_dim)
         nn.init.zeros_(self.zero_conv.weight)
         nn.init.zeros_(self.zero_conv.bias)
     
-    def forward(self, mask):
-        # mask: (B, 1, H, W)
-        x = self.mask_downscaling(mask)  # (B, embed_dim, H', W')
-        return x
+    def forward(self, masks):
+        # masks:  torch.Size([50, 1, 148, 148])  
+        conf = (masks.sum(dim=[-1,-2], keepdim=True) > 1e-3).float()
+        mask_embedding = self.mask_downscaling(masks)
+        mask_embedding = mask_embedding * conf + self.no_mask_embed.weight.reshape(1, -1, 1, 1) * (1-conf)
+
+        return mask_embedding
 
     
 

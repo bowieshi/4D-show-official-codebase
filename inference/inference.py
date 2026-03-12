@@ -5,9 +5,11 @@ import numpy as np
 import random
 import logging
 import sys
+sys.path.append("/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR")  # Add parent directory to sys.path
+sys.path.append("/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/inference")  # Add parent directory to sys.path
+
 import torch.nn.functional as F
 from omegaconf import OmegaConf
-sys.path.append("/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR")  # Add parent directory to sys.path
 from inference_util import *
 
 def setup_seed(seed):
@@ -55,21 +57,133 @@ def paste_to_square(data_dict, target_size):
     # Update data_dict with new square images and masks
     data_dict["images"] = square_images
     data_dict["human_masks"] = square_masks
+
+    if "K_fullimg" in data_dict:
+        origin_size = data_dict["origin_size"]  # (H_img, W_img)
+        # update K_fullimg to account for the new square canvas and the offset
+        K_fullimg = data_dict["K_fullimg"]  # [T, 3, 3]
+        # Scale focal lengths
+        K_fullimg[:, 0, 0] = K_fullimg[:, 0, 0] * (target_size / origin_size[1])  # fx
+        K_fullimg[:, 1, 1] = K_fullimg[:, 1, 1] * (target_size / origin_size[0])  # fy
+        # Update principal points with offset and scaling
+        K_fullimg[:, 0, 2] = K_fullimg[:, 0, 2] * (target_size / origin_size[1]) + x_offset  # cx
+        K_fullimg[:, 1, 2] = K_fullimg[:, 1, 2] * (target_size / origin_size[0]) + y_offset  # cy
+        data_dict["K_fullimg"] = K_fullimg
+        
+
+
     # visualization for debugging
     # save as png file
-    os.makedirs(f"inference_results_video/debug_pasted_images", exist_ok=True)
-    for i in range(T):
-        img = square_images[i].permute(1, 2, 0).cpu().numpy()
-        img = (img * 255).astype(np.uint8)
-        mask = square_masks[0, i].cpu().numpy().astype(np.uint8) * 255
-        combined = np.concatenate((img, np.stack([mask]*3, axis=-1)), axis=1)
-        cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"frame_{i:04d}.png"), combined)
-        cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"image_{i:04d}.png"), img[:, :, ::-1])  # Convert RGB to BGR for OpenCV
-        cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"mask_{i:04d}.png"), masks[0, i].cpu().numpy().astype(np.uint8) * 255)
+    # os.makedirs(f"inference_results_video/debug_pasted_images", exist_ok=True)
+    # for i in range(T):
+    #     img = square_images[i].permute(1, 2, 0).cpu().numpy()
+    #     img = (img * 255).astype(np.uint8)
+    #     mask = square_masks[0, i].cpu().numpy().astype(np.uint8) * 255
+    #     combined = np.concatenate((img, np.stack([mask]*3, axis=-1)), axis=1)
+    #     cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"frame_{i:04d}.png"), combined)
+    #     cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"image_{i:04d}.png"), img[:, :, ::-1])  # Convert RGB to BGR for OpenCV
+    #     cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"mask_{i:04d}.png"), masks[0, i].cpu().numpy().astype(np.uint8) * 255)
 
     return data_dict
 
-# def VGGT_inference(views, model, device):
+def post_process_results(results):
+    extrinsics = results['extrinsics'] # [S, 4, 4]
+    pred_intrinsics = results['pred_intrinsics'] # [S, 3, 3]
+
+    pred_betas = results['pred_betas'] # [S, 10]
+    pred_pose_cam_aa = results['pred_pose_aa'] # [S, 165]
+    pred_trans_cam = results['pred_trans_cam'] # [S, 3]
+    pred_trans_world = results['pred_trans_world'] # [S, 3]
+    pred_pose_world_aa = results['pred_pose_world_aa']  # [S, 165]
+
+    # outputs = []
+    # outputs["pred_smpl_params_incam"] = {
+    #     "body_pose": decode_dict["body_pose"],  # (B, L, 63)
+    #     "betas": decode_dict["betas"],  # (B, L, 10)
+    #     "global_orient": decode_dict["global_orient"],  # (B, L, 3)
+    #     "transl": compute_transl_full_cam(model_output["pred_cam"], inputs["bbx_xys"], inputs["K_fullimg"]),
+    # }
+    # outputs["pred_smpl_params_global"] = {
+    #     "body_pose": decode_dict["body_pose"],  # (B, L, 63)
+    #     "betas": decode_dict["betas"],  # (B, L, 10)
+    #     "global_orient": decode_dict["global_orient"],  # (B, L, 3)
+    #     "transl": compute_transl_full_cam(model_output["pred_cam"], inputs["bbx_xys"], inputs["K_fullimg"]),
+    # }
+
+    # results_new = {
+    #     "smpl_params_global": {k: v[0] for k, v in outputs["pred_smpl_params_global"].items()},
+    #     "smpl_params_incam": {k: v[0] for k, v in outputs["pred_smpl_params_incam"].items()},
+    #     "K_fullimg": data["K_fullimg"],
+    #     "net_outputs": outputs,
+    # }
+    # -------- camera space ----------
+    smpl_incam = {
+        "global_orient": pred_pose_cam_aa[:, :3],     # (S,3)
+        "body_pose": pred_pose_cam_aa[:, 3:66],       # (S,63)
+        "betas": pred_betas,                          # (S,10)
+        "transl": pred_trans_cam                      # (S,3)
+    }
+
+    # -------- world space ----------
+    smpl_global = {
+        "global_orient": pred_pose_world_aa[:, :3],
+        "body_pose": pred_pose_world_aa[:, 3:66],
+        "betas": pred_betas,
+        "transl": pred_trans_world
+    }
+
+    outputs = {
+        "pred_smpl_params_incam": smpl_incam,
+        "pred_smpl_params_global": smpl_global,
+    }
+
+    results_new = {
+        "smpl_params_global": smpl_global,
+        "smpl_params_incam": smpl_incam,
+        "K_fullimg": pred_intrinsics,
+        "extrinsics": extrinsics,
+        "net_outputs": outputs,
+    }
+
+    return results_new
+
+def inference_sequence(model, batch, target_size=518, device="cuda", chunk_size=30, use_gt_intri=False, fix_cam=False):
+    # input: 
+    # batch: {
+    #     "length": (1, ),
+    #     "kp2d": (1, F, 3)
+    #     "bbx_xys": (1, F, 3)
+    #     "K_fullimg": (1, F, 3, 3)
+    #     "cam_angvel": (1, F, 3)
+    #     "images_path": (1, F)
+    # }
+    # return: 
+    # pred = {
+    #     "smpl_params_global": {k: v[0] for k, v in outputs["pred_smpl_params_global"].items()},
+    #     "smpl_params_incam": {k: v[0] for k, v in outputs["pred_smpl_params_incam"].items()},
+    #     "K_fullimg": data["K_fullimg"],
+    #     "net_outputs": outputs,  # intermediate outputs
+    # }
+
+    data_dict = process_images_list(batch["images_path"], batch["bbx"])
+    data_dict["seq_name"] = "seq_name_placeholder"  # You can replace this with actual sequence name if available
+    images = data_dict["images"].to(device)          # [T, 3, 518, 392]
+    masks = data_dict["human_masks"].to(device)      # [1, T, 1920, 1440]
+    if "K_fullimg" in batch and use_gt_intri:
+        data_dict["K_fullimg"] = batch["K_fullimg"]
+
+    T, _, H_img, W_img = images.shape
+    masks_resized = F.interpolate(
+        masks.float(),
+        size=(H_img, W_img),
+        mode="nearest"   # IMPORTANT for masks!
+    )
+    data_dict["human_masks"] = masks_resized  # [1, T, 518, 392]
+    paste_to_square(data_dict, target_size=target_size)  # Paste to square and update data_dict
+    # Run inference
+    results = run_inference(model, data_dict, device, chunk_size, use_gt_intri=use_gt_intri, fix_cam=fix_cam)
+    results_processed = post_process_results(results)
+    return results_processed
     
 
 def main():
@@ -170,10 +284,6 @@ def main():
     data_dict["human_masks"] = masks_resized  # [1, T, 518, 392]
     paste_to_square(data_dict, target_size=args.target_size)  # Paste to square and update data_dict
     # Run inference
-
-    torch.set_printoptions(
-        threshold=float('inf'),  # disable "..." truncation
-    )
     results = run_inference(model, data_dict, device, args.chunk_size)
 
     # Create output directory
@@ -238,6 +348,9 @@ if __name__ == "__main__":
     main()
 
 # python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_17_only_smplx_decoder_fintune_full_smplx_loss_loss_2d_joints_with_gt_camera/ckpts/checkpoint_250.pt
+
+# python inference/inference.py --video_path test_imgs/downtown_arguing_00 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_31_train_vggt_backbone_scannet_tartanair_weighted/ckpts/checkpoint_14.pt --cfg training/config/default_vggt_pretrain_densepose_with_scannet.yaml
+
 
 # python inference/inference.py --video_path test_imgs/seq_000000 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_29_train_smplx_decoder/ckpts/checkpoint_15.pt --cfg training/config/default.yaml
 # python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint training/logs/exp_07_only_variant_densepose_pretrain/ckpts/checkpoint_20.pt --cfg training/config/default.yaml

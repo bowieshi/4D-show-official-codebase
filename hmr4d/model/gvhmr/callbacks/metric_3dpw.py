@@ -16,7 +16,7 @@ from hmr4d.utils.geo_transform import apply_T_on_points
 from hmr4d.utils.seq_utils import rearrange_by_mask
 
 
-class MetricMocap(pl.Callback):
+class ThreeDPWMetricMocap(pl.Callback):
     def __init__(self):
         super().__init__()
         # vid->result
@@ -46,7 +46,7 @@ class MetricMocap(pl.Callback):
     def on_predict_batch_end(self, trainer, pl_module, outputs, batch, batch_idx, dataloader_idx=0):
         """The behaviour is the same for val/test/predict"""
         assert batch["B"] == 1
-        dataset_id = batch["meta"][0]["dataset_id"]
+        dataset_id = batch["meta"]["dataset_id"]
         if dataset_id != "3DPW":
             return
 
@@ -58,18 +58,20 @@ class MetricMocap(pl.Callback):
         self.J_regressor24 = self.J_regressor24.cuda()
         self.smplx2smpl = self.smplx2smpl.cuda()
 
-        vid = batch["meta"][0]["vid"]
-        seq_length = batch["length"][0].item()
-        gender = batch["gender"][0]
-        T_w2c = batch["T_w2c"][0]
-        mask = batch["mask"][0]
+        vid = batch["meta"]["vid"]
+        # seq_length = batch["length"].item()
+        gender = batch["gender"]
+        T_w2c = batch["T_w2c"].cuda()
+        mask = batch["mask"].cuda()
 
         # Groundtruth (cam)
-        target_w_params = {k: v[0] for k, v in batch["smpl_params"].items()}
+        target_w_params = {k: v.cuda() for k, v in batch["smpl_params"].items()}
         target_w_output = self.smpl[gender](**target_w_params)
         target_w_verts = target_w_output.vertices
         target_c_verts = apply_T_on_points(target_w_verts, T_w2c)
         target_c_j3d = torch.matmul(self.J_regressor, target_c_verts)
+
+        outputs["pred_smpl_params_incam"] = {k: v.cuda() for k, v in outputs["pred_smpl_params_incam"].items()}
 
         # + Prediction -> Metric
         smpl_out = self.smplx(**outputs["pred_smpl_params_incam"])
@@ -87,6 +89,7 @@ class MetricMocap(pl.Callback):
         camcoord_metrics = compute_camcoord_metrics(batch_eval, mask=mask, pelvis_idxs=[2, 3])
         for k in camcoord_metrics:
             self.metric_aggregator[k][vid] = as_np_array(camcoord_metrics[k])
+            print("[Seq Metric] ", k, camcoord_metrics[k].mean().item(), " for ", vid)
 
         if False:  # Render incam (simple)
             meta_render = batch["meta_render"][0]
@@ -133,9 +136,10 @@ class MetricMocap(pl.Callback):
             save_video(img_overlay, output_dir / f"{vid}.mp4", crf=24)
 
     # ================== Epoch Summary  ================== #
-    def on_predict_epoch_end(self, trainer, pl_module):
+    def on_predict_epoch_end(self):
         """Without logger"""
-        local_rank, world_size = trainer.local_rank, trainer.world_size
+        # local_rank, world_size = trainer.local_rank, trainer.world_size
+        local_rank, world_size = 0, 1  # for debugging
         monitor_metric = "pa_mpjpe"
 
         # Reduce metric_aggregator across all processes
@@ -158,7 +162,8 @@ class MetricMocap(pl.Callback):
         mm_per_seq = {k: v.mean() for k, v in self.metric_aggregator[monitor_metric].items()}
         if len(mm_per_seq) > 0:
             sorted_mm_per_seq = sorted(mm_per_seq.items(), key=lambda x: x[1], reverse=True)
-            n_worst = 5 if trainer.state.stage == "validate" else len(sorted_mm_per_seq)
+            # n_worst = 5 if trainer.state.stage == "validate" else len(sorted_mm_per_seq)
+            n_worst = len(sorted_mm_per_seq)  # show all in test
             if local_rank == 0:
                 Log.info(
                     f"monitored metric {monitor_metric} per sequence\n"
@@ -171,16 +176,16 @@ class MetricMocap(pl.Callback):
         if local_rank == 0:
             Log.info(f"[Metrics] 3DPW:\n" + "\n".join(f"{k}: {v:.1f}" for k, v in metrics_avg.items()) + "\n------")
 
-        # save to logger if available
-        if pl_module.logger is not None:
-            cur_epoch = pl_module.current_epoch
-            for k, v in metrics_avg.items():
-                pl_module.logger.log_metrics({f"val_metric_3DPW/{k}": v}, step=cur_epoch)
+        # # save to logger if available
+        # if pl_module.logger is not None:
+        #     cur_epoch = pl_module.current_epoch
+        #     for k, v in metrics_avg.items():
+        #         pl_module.logger.log_metrics({f"val_metric_3DPW/{k}": v}, step=cur_epoch)
 
         # reset
         for k in self.metric_aggregator:
             self.metric_aggregator[k] = {}
 
 
-node_3dpw = builds(MetricMocap)
-MainStore.store(name="metric_3dpw", node=node_3dpw, group="callbacks", package="callbacks.metric_3dpw")
+# node_3dpw = builds(MetricMocap)
+# MainStore.store(name="metric_3dpw", node=node_3dpw, group="callbacks", package="callbacks.metric_3dpw")

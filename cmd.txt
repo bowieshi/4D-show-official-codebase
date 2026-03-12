@@ -14,5 +14,19 @@
 export PYTHONPATH=/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR:$PYTHONPATH
 CUDA_LAUNCH_BLOCKING=1 torchrun --master_port 29600 --nproc_per_node=8 launch.py
 export CUDA_VISIBLE_DEVICES=0,2,3,4,5,6
-torchrun --nproc_per_node=8 launch.py
+torchrun --nproc_per_node=2 launch.py --config default_smplx_decoder_finetune_with_under_pretrain.yaml
+torchrun --nproc_per_node=8 launch.py --config default_vggt_pretrain_densepose_with_scannet.yaml
+torchrun --nproc_per_node=4 launch.py --config default_smplx_decoder_finetune_with_feature_mask_under_pretrain.yaml
+
 python launch.py
+
+exp_31_train_vggt_backbone_scannet_tartanair_weighted (pretrained with densepose, scannet, tar)
+
+1. pretrain_with_mask_encoder: 50% apply mask to train, 50% full image
+torchrun --nproc_per_node=2 launch.py --config pretrain_with_mask_encoder.yaml
+2. 
+
+ablation (where to apply mask)
+
+1. 
+2. 

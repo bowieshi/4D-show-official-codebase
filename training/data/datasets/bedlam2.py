@@ -146,8 +146,9 @@ train_seq = [
     # "20240813_1_250_ai1004_tracking", 
     # "20241001_5-10_250_busstation_orbit_zoom", 
     # "20241107_1_250_archmodelsvol8_tracking", 
-    "20241114_1_4619_hdri", 
-    "20241204_1_2120_hdri", 
+    
+    # "20241114_1_4619_hdri", 
+    # "20241204_1_2120_hdri", 
     
     "20241219_5_250_chemicalplant_dollyz_zoom", 
     "20250110_1_250_chemicalplant_vcam", 

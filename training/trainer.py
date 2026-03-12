@@ -1093,7 +1093,7 @@ class Trainer:
             output_dir = self.exp_name
             os.makedirs(f"logs/{output_dir}", exist_ok=True)
 
-            if self.rank == 0 and self.steps[phase] % 20 == 0 and y_hat.get("smplx_params") is not None:
+            if self.rank == 0 and self.steps[phase] % 10 == 0 and y_hat.get("smplx_params") is not None:
                 os.makedirs(f"logs/{output_dir}/smplx_vis", exist_ok=True)
                 pred_smplx_params = y_hat["smplx_params"]  # (N, S, D)
                 B, S, D = pred_smplx_params.shape
@@ -1161,38 +1161,52 @@ class Trainer:
             #         # save_pcl(f"output4/world_points/world_point_epoch{self.epoch}_step{self.steps[phase]}_view{i}.ply", batch["world_points"][0, i].detach().cpu().numpy(), batch["images"][0, i].permute(1, 2, 0).detach().cpu().numpy())
             #         # cv2.imwrite(f"output4/dynamic_mask/dynamic_mask_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", (batch["dynamic_mask"][0, i].detach().cpu().numpy() * 255.0).astype(np.uint8))
             if self.rank == 0 and self.steps[phase] % 10 == 0:
-                point_map = y_hat["pointmaps_variant"]
-                # if "pointmaps_variant" in y_hat:
-                #     pred_dynamic = y_hat["pointmaps_invariant"]  # (B, S, S, H, W, 3)
-                #     pred_dynamic = torch.stack(pred_dynamic, dim=1)
-                B, S, H, W, _ =  point_map.shape
+                B, S, H, W, _ =  batch["images"].shape
                 # torch.Size([1, 3, 518, 518, 3])
                 os.makedirs(f"logs/{output_dir}", exist_ok=True)
                 os.makedirs(f"logs/{output_dir}/rgb_images", exist_ok=True)
                 os.makedirs(f"logs/{output_dir}/densepose", exist_ok=True)
+                os.makedirs(f"logs/{output_dir}/densepose_maps_mask", exist_ok=True)
                 os.makedirs(f"logs/{output_dir}/densepose_gt", exist_ok=True)
                 os.makedirs(f"logs/{output_dir}/human_mask_pred", exist_ok=True)
                 os.makedirs(f"logs/{output_dir}/variant_point_map", exist_ok=True)
+                os.makedirs(f"logs/{output_dir}/pointmaps_mask", exist_ok=True)
+                os.makedirs(f"logs/{output_dir}/depth_mask", exist_ok=True)
                 # os.makedirs(f"logs/{output_dir}/dynamic_points", exist_ok=True)
                 # os.makedirs(f"logs/{output_dir}/track3d", exist_ok=True)
                 if "densepose_maps_variant_list" in y_hat:
                     densepose_maps_list = y_hat['densepose_maps_variant_list']  # List of [B, 3, H, W]
-                    human_mask_list = y_hat["human_mask_maps_list"]
+                    # human_mask_list = y_hat["human_mask_maps_list"]
+                    densepose = batch['densepose']
+                if "densepose_maps_mask" in y_hat:
+                    densepose_maps_list = y_hat['densepose_maps_mask']  # List of [B, 3, H, W]
                     densepose = batch['densepose']
                 for i in range(min(S, 5)):
                     # frm = 0
                     # dynamic_point_map = pred_dynamic[0, i, frm].detach().cpu().numpy()
                     color = np.clip(batch["images"][0, i].permute(1, 2, 0).detach().cpu().numpy() * 255, 0, 255).astype(np.uint8)
                     intrinsic = batch["intrinsics"][0, i].detach().cpu().numpy()
-
-                    pred_variant_point_map = y_hat["pointmaps_variant"][0, i].detach().cpu().numpy()  # (H, W, 3)
-                    variant_points_rgb = render_point_map(pred_variant_point_map, color, intrinsic)
-                    cv2.imwrite(f"logs/{output_dir}/variant_point_map/variant_points_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", variant_points_rgb)
+                    if "pointmaps_variant" in y_hat:
+                        pred_variant_point_map = y_hat["pointmaps_variant"][0, i].detach().cpu().numpy()  # (H, W, 3)
+                        variant_points_rgb = render_point_map(pred_variant_point_map, color, intrinsic)
+                        cv2.imwrite(f"logs/{output_dir}/variant_point_map/variant_points_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", variant_points_rgb)
+                    if "pointmaps_mask" in y_hat:
+                        pred_mask = y_hat["pointmaps_mask"][0, i].detach().cpu().numpy()  # (H, W, 3)
+                        mask_rgb = render_point_map(pred_mask, color, intrinsic)
+                        cv2.imwrite(f"logs/{output_dir}/pointmaps_mask/mask_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", mask_rgb)
+                    if "depth_mask" in y_hat:
+                        depth_mask = y_hat["depth_mask"][0, i].detach().cpu().numpy().squeeze(-1)  # (H, W)
+                        # print("depth_mask: ", depth_mask.shape, depth_mask.max(), depth_mask.min())
+                        depth_mask = np.clip((depth_mask - depth_mask.min()) / (depth_mask.max() - depth_mask.min() + 1e-8) * 255.0, 0, 255).astype(np.uint8)
+                        cv2.imwrite(f"logs/{output_dir}/depth_mask/depth_mask_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", depth_mask)
                     cv2.imwrite(f"logs/{output_dir}/rgb_images/rgb_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", color)
                     if "densepose_maps_variant_list" in y_hat:
                         cv2.imwrite(f"logs/{output_dir}/densepose/densepose_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", np.clip(densepose_maps_list[0][i].detach().cpu().float().numpy() * 255.0, 0, 255).astype(np.uint8))
                         cv2.imwrite(f"logs/{output_dir}/densepose_gt/densepose_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", (np.clip(densepose[0, i].detach().cpu().float().numpy(), 0, 1) * 255.0).astype(np.uint8))
-                        cv2.imwrite(f"logs/{output_dir}/human_mask_pred/human_mask_pred_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", np.clip(human_mask_list[0][i].detach().cpu().float().numpy() * 255.0, 0, 255).astype(np.uint8))
+                        # cv2.imwrite(f"logs/{output_dir}/human_mask_pred/human_mask_pred_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", np.clip(human_mask_list[0][i].detach().cpu().float().numpy() * 255.0, 0, 255).astype(np.uint8))
+                    if "densepose_maps_mask" in y_hat:
+                        cv2.imwrite(f"logs/{output_dir}/densepose_maps_mask/densepose_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", np.clip(densepose_maps_list[0][i].detach().cpu().float().numpy() * 255.0, 0, 255).astype(np.uint8))
+                        cv2.imwrite(f"logs/{output_dir}/densepose_gt/densepose_epoch{self.epoch}_step{self.steps[phase]}_view{i}.png", (np.clip(densepose[0, i].detach().cpu().float().numpy(), 0, 1) * 255.0).astype(np.uint8))
                     
                     # dynamic_points_rgb = render_point_map(dynamic_point_map, color, intrinsic)
                     # gt_track_rgb = render_point_map(batch["track_p3d"][0, i, frm].detach().cpu().numpy(), color, intrinsic)

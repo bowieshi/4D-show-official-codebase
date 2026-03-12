@@ -29,7 +29,7 @@ import numpy as np
 import cv2
 
 
-class MetricMocap(pl.Callback):
+class EMDBMetricMocap(pl.Callback):
     def __init__(self, emdb_split=1):
         """
         Args:
@@ -76,7 +76,7 @@ class MetricMocap(pl.Callback):
     def on_predict_batch_end(self, trainer, pl_module, outputs, batch, batch_idx, dataloader_idx=0):
         """The behaviour is the same for val/test/predict"""
         assert batch["B"] == 1
-        dataset_id = batch["meta"][0]["dataset_id"]
+        dataset_id = batch["meta"]["dataset_id"]
         if dataset_id != self.target_dataset_id:
             return
 
@@ -87,14 +87,14 @@ class MetricMocap(pl.Callback):
         self.J_regressor = self.J_regressor.cuda()
         self.smplx2smpl = self.smplx2smpl.cuda()
 
-        vid = batch["meta"][0]["vid"]
-        seq_length = batch["length"][0].item()
-        gender = batch["gender"][0]
-        T_w2c = batch["T_w2c"][0]
-        mask = batch["mask"][0]
+        vid = batch["meta"]["vid"]
+        # seq_length = batch["length"].item()
+        gender = batch["gender"]
+        T_w2c = batch["T_w2c"].cuda()
+        mask = batch["mask"].cuda()
 
         # Groundtruth (world, cam)
-        target_w_params = {k: v[0] for k, v in batch["smpl_params"].items()}
+        target_w_params = {k: v.cuda() for k, v in batch["smpl_params"].items()}
         target_w_output = self.smpl_model[gender](**target_w_params)
         target_w_verts = target_w_output.vertices
         target_w_j3d = torch.matmul(self.J_regressor, target_w_verts)
@@ -104,6 +104,7 @@ class MetricMocap(pl.Callback):
         # + Prediction -> Metric
         if self.target_dataset_id == "EMDB_1":  # in camera metrics
             # 1. cam
+            outputs["pred_smpl_params_incam"] = {k: v.cuda() for k, v in outputs["pred_smpl_params_incam"].items()}
             pred_smpl_params_incam = outputs["pred_smpl_params_incam"]
             smpl_out = self.smplx(**pred_smpl_params_incam)
             pred_c_verts = torch.stack([torch.matmul(self.smplx2smpl, v_) for v_ in smpl_out.vertices])
@@ -119,9 +120,11 @@ class MetricMocap(pl.Callback):
             camcoord_metrics = compute_camcoord_metrics(batch_eval, mask=mask)
             for k in camcoord_metrics:
                 self.metric_aggregator[k][vid] = as_np_array(camcoord_metrics[k])
+                print("[Seq Metric] ", k, camcoord_metrics[k].mean().item(), " for ", vid)
 
         elif self.target_dataset_id == "EMDB_2":  # global metrics
             # 2. global (align-y axis)
+            outputs["pred_smpl_params_global"] = {k: v.cuda() for k, v in outputs["pred_smpl_params_global"].items()}
             pred_smpl_params_global = outputs["pred_smpl_params_global"]
             smpl_out = self.smplx(**pred_smpl_params_global)
             pred_ay_verts = torch.stack([torch.matmul(self.smplx2smpl, v_) for v_ in smpl_out.vertices])
@@ -137,6 +140,7 @@ class MetricMocap(pl.Callback):
             global_metrics = compute_global_metrics(batch_eval, mask=mask)
             for k in global_metrics:
                 self.metric_aggregator[k][vid] = as_np_array(global_metrics[k])
+                print("[Seq Metric] ", k, global_metrics[k].mean().item(), " for ", vid)
 
         if False:  # wis3d debug
             wis3d = make_wis3d(name="debug-emdb-incam")
@@ -317,7 +321,7 @@ class MetricMocap(pl.Callback):
             self.metric_aggregator[k] = {}
 
 
-emdb1_node = builds(MetricMocap, emdb_split=1)
-emdb2_node = builds(MetricMocap, emdb_split=2)
-MainStore.store(name="metric_emdb1", node=emdb1_node, group="callbacks", package="callbacks.metric_emdb1")
-MainStore.store(name="metric_emdb2", node=emdb2_node, group="callbacks", package="callbacks.metric_emdb2")
+# emdb1_node = builds(MetricMocap, emdb_split=1)
+# emdb2_node = builds(MetricMocap, emdb_split=2)
+# MainStore.store(name="metric_emdb1", node=emdb1_node, group="callbacks", package="callbacks.metric_emdb1")
+# MainStore.store(name="metric_emdb2", node=emdb2_node, group="callbacks", package="callbacks.metric_emdb2")

@@ -221,6 +221,14 @@ class TupleConcatDataset(ConcatDataset):
         # This provides an alternative to dataloader shuffling for large datasets
         self.inside_random = common_config.inside_random
 
+        # Sampling weights
+        if hasattr(common_config, "dataset_sample_weights"):
+            weights = common_config.dataset_sample_weights
+            assert len(weights) == len(datasets)
+            self.dataset_weights = torch.tensor(weights) / sum(weights)
+        else:
+            self.dataset_weights = None
+
     def __getitem__(self, idx):
         """
         Retrieves an item using either an integer index or a tuple index.
@@ -241,31 +249,49 @@ class TupleConcatDataset(ConcatDataset):
             idx_tuple = idx
             idx = idx_tuple[0]  # Extract the sequence index
 
-        # Override index with random value if inside_random is enabled
-        if self.inside_random:
-            total_len = self.cumulative_sizes[-1]
-            idx = random.randint(0, total_len - 1)
+            
+        # Weighted dataset sampling
+        if self.dataset_weights is not None:
 
-        # Handle negative indices
-        if idx < 0:
-            if -idx > len(self):
-                raise ValueError(
-                    "absolute value of index should not exceed dataset length"
-                )
-            idx = len(self) + idx
+            dataset_idx = torch.multinomial(self.dataset_weights, 1).item()
 
-        # Find which dataset the index belongs to
-        dataset_idx = bisect.bisect_right(self.cumulative_sizes, idx)
-        if dataset_idx == 0:
-            sample_idx = idx
+            dataset = self.datasets[dataset_idx]
+            sample_idx = random.randint(0, len(dataset) - 1)
+
+            if idx_tuple is not None:
+                idx_tuple = (sample_idx,) + idx_tuple[1:]
+            else:
+                idx_tuple = (sample_idx,)
+
+            return dataset[idx_tuple]
+        
         else:
-            sample_idx = idx - self.cumulative_sizes[dataset_idx - 1]
 
-        # Create the tuple to pass to the underlying dataset
-        if len(idx_tuple) == 3:
-            idx_tuple = (sample_idx,) + idx_tuple[1:]
-        else:
-            raise ValueError("Tuple index must have exactly three elements")
+            # Override index with random value if inside_random is enabled
+            if self.inside_random:
+                total_len = self.cumulative_sizes[-1]
+                idx = random.randint(0, total_len - 1)
 
-        # Pass the modified tuple to the appropriate dataset
-        return self.datasets[dataset_idx][idx_tuple]
+            # Handle negative indices
+            if idx < 0:
+                if -idx > len(self):
+                    raise ValueError(
+                        "absolute value of index should not exceed dataset length"
+                    )
+                idx = len(self) + idx
+
+            # Find which dataset the index belongs to
+            dataset_idx = bisect.bisect_right(self.cumulative_sizes, idx)
+            if dataset_idx == 0:
+                sample_idx = idx
+            else:
+                sample_idx = idx - self.cumulative_sizes[dataset_idx - 1]
+
+            # Create the tuple to pass to the underlying dataset
+            if len(idx_tuple) == 3:
+                idx_tuple = (sample_idx,) + idx_tuple[1:]
+            else:
+                raise ValueError("Tuple index must have exactly three elements")
+
+            # Pass the modified tuple to the appropriate dataset
+            return self.datasets[dataset_idx][idx_tuple]
