@@ -11,6 +11,7 @@ test_imgs
 training/data/dataset_cache/
 training/test_output/
 input/
+output_attn/
 
 output_preds
 training/*.pth

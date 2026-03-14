@@ -350,9 +350,10 @@ if __name__ == "__main__":
 # python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_17_only_smplx_decoder_fintune_full_smplx_loss_loss_2d_joints_with_gt_camera/ckpts/checkpoint_250.pt
 
 # python inference/inference.py --video_path test_imgs/downtown_arguing_00 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_31_train_vggt_backbone_scannet_tartanair_weighted/ckpts/checkpoint_14.pt --cfg training/config/default_vggt_pretrain_densepose_with_scannet.yaml
+# python inference/inference.py --video_path test_imgs/downtown_crossStreets_00 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_mask_vggt_feature/ckpts/checkpoint_60.pt --cfg training/config/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_mask_vggt_feature.yaml
 
+# python inference/inference.py --video_path test_imgs/downtown_crossStreets_00 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_29_train_smplx_decoder/ckpts/checkpoint_15.pt --cfg training/config/default_smplx_decoder.yaml
 
-# python inference/inference.py --video_path test_imgs/seq_000000 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_29_train_smplx_decoder/ckpts/checkpoint_15.pt --cfg training/config/default.yaml
 # python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint training/logs/exp_07_only_variant_densepose_pretrain/ckpts/checkpoint_20.pt --cfg training/config/default.yaml
 # python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint training/logs/exp_12_only_variant_with_smplx_no_vertices_loss_plus_2d_loss/ckpts/checkpoint_160.pt --cfg training/config/default.yaml
 # python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint training/logs/exp_17_only_smplx_decoder_fintune_full_smplx_loss_loss_2d_joints_with_gt_camera/ckpts/checkpoint_250.pt --cfg training/config/default.yaml

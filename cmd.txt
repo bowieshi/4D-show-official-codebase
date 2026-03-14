@@ -24,7 +24,12 @@ exp_31_train_vggt_backbone_scannet_tartanair_weighted (pretrained with densepose
 
 1. pretrain_with_mask_encoder: 50% apply mask to train, 50% full image
 torchrun --nproc_per_node=2 launch.py --config pretrain_with_mask_encoder.yaml
-2. 
+2. smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted
+torchrun --nproc_per_node=4 --master_port 29501 launch.py --config exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted.yaml
+
+3. smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_mask_vggt_feature
+torchrun --nproc_per_node=5 launch.py --config exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_mask_vggt_feature.yaml
+
 
 ablation (where to apply mask)
 

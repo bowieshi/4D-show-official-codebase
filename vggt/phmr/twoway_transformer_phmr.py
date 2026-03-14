@@ -10,7 +10,7 @@ import torch.nn.functional as F
 
 import math
 import numpy as np
-from typing import Tuple, Type
+from typing import Dict, List, Tuple, Type
 from einops import rearrange
 import cv2
 import os
@@ -78,8 +78,7 @@ class TwoWayTransformer(nn.Module):
         geometry_embeddings_list: list, 
         point_embedding: Tensor,
         crossperson: bool,
-        visualzie_directory: str = None,
-        visualize_attention: bool = False,
+        return_attn: bool = False,
     ) -> Tuple[Tensor, Tensor]:
         """
         Args:
@@ -99,6 +98,7 @@ class TwoWayTransformer(nn.Module):
         hmr_feature_size= h * w
         image_embedding = image_embedding.flatten(2).permute(0, 2, 1)
         image_pe = image_pe.flatten(2).permute(0, 2, 1)
+        geometry_hw_list = [(g.shape[2], g.shape[3]) for g in geometry_embeddings_list]
         geometry_embeddings_list = [g.flatten(2).permute(0, 2, 1) for g in geometry_embeddings_list]
 
         # Prepare queries
@@ -108,23 +108,65 @@ class TwoWayTransformer(nn.Module):
         keys = torch.cat((keys, torch.zeros_like(geometry_embeddings_list[0])), dim=1)
         image_pe = torch.cat((image_pe, torch.zeros_like(geometry_embeddings_list[0])), dim=1)
 
+        token_to_image_attn_list: List[Tensor] = []
+        token_to_geometry_attn_list: List[Tensor] = []
+        num_learnable_tokens = min(3, point_embedding.shape[1])
+
         # Apply transformer blocks and final layernorm
         for i in range(self.depth):
             keys[:, hmr_feature_size:] = geometry_embeddings_list[i]
-            queries, keys = self.layers[i](
-                queries=queries,
-                keys=keys,
-                query_pe=point_embedding,
-                key_pe=image_pe,
-                crossperson=crossperson,
-            )
+            if return_attn:
+                queries, keys, token_to_all_attn = self.layers[i](
+                    queries=queries,
+                    keys=keys,
+                    query_pe=point_embedding,
+                    key_pe=image_pe,
+                    crossperson=crossperson,
+                    return_attn=True,
+                )
+                token_to_all_attn = token_to_all_attn.mean(dim=1)
+                token_to_image_attn = token_to_all_attn[:, :num_learnable_tokens, :hmr_feature_size]
+                token_to_geometry_attn = token_to_all_attn[:, :num_learnable_tokens, hmr_feature_size:]
+                geom_h, geom_w = geometry_hw_list[i]
+
+                token_to_image_attn_list.append(
+                    token_to_image_attn.view(bs, num_learnable_tokens, h, w)
+                )
+                token_to_geometry_attn_list.append(
+                    token_to_geometry_attn.view(bs, num_learnable_tokens, geom_h, geom_w)
+                )
+            else:
+                queries, keys = self.layers[i](
+                    queries=queries,
+                    keys=keys,
+                    query_pe=point_embedding,
+                    key_pe=image_pe,
+                    crossperson=crossperson,
+                )
 
         # Apply the final attention layer from the points to the image
         q = queries + point_embedding
         k = keys + image_pe
-        attn_out = self.final_attn_token_to_image(q=q, k=k, v=keys)
+        if return_attn:
+            attn_out, final_token_to_all_attn = self.final_attn_token_to_image(q=q, k=k, v=keys, return_attn=True)
+        else:
+            attn_out = self.final_attn_token_to_image(q=q, k=k, v=keys)
         queries = queries + attn_out
         queries = self.norm_final_attn(queries)
+
+        if return_attn:
+            final_token_to_all_attn = final_token_to_all_attn.mean(dim=1)
+            final_token_to_image = final_token_to_all_attn[:, :num_learnable_tokens, :hmr_feature_size]
+            final_token_to_geometry = final_token_to_all_attn[:, :num_learnable_tokens, hmr_feature_size:]
+            geom_h_last, geom_w_last = geometry_hw_list[-1]
+
+            attn_outputs: Dict[str, List[Tensor]] = {
+                "token_to_image": token_to_image_attn_list,
+                "token_to_geometry": token_to_geometry_attn_list,
+                "final_token_to_image": final_token_to_image.view(bs, num_learnable_tokens, h, w),
+                "final_token_to_geometry": final_token_to_geometry.view(bs, num_learnable_tokens, geom_h_last, geom_w_last),
+            }
+            return queries, keys, attn_outputs
 
         return queries, keys
 
@@ -172,8 +214,15 @@ class TwoWayAttentionBlock(nn.Module):
         self.skip_first_layer_pe = skip_first_layer_pe
 
     def forward(
-        self, queries: Tensor, keys: Tensor, query_pe: Tensor, key_pe: Tensor, **kwargs,
+        self,
+        queries: Tensor,
+        keys: Tensor,
+        query_pe: Tensor,
+        key_pe: Tensor,
+        **kwargs,
     ) -> Tuple[Tensor, Tensor]:
+        return_attn = kwargs.get("return_attn", False)
+
         # Self attention block
         if self.skip_first_layer_pe:
             queries = self.self_attn(q=queries, k=queries, v=queries)
@@ -186,7 +235,10 @@ class TwoWayAttentionBlock(nn.Module):
         # Cross attention block, tokens attending to image embedding
         q = queries + query_pe
         k = keys + key_pe
-        attn_out = self.cross_attn_token_to_image(q=q, k=k, v=keys)
+        if return_attn:
+            attn_out, token_to_all_attn = self.cross_attn_token_to_image(q=q, k=k, v=keys, return_attn=True)
+        else:
+            attn_out = self.cross_attn_token_to_image(q=q, k=k, v=keys)
         queries = queries + attn_out
         queries = self.norm2(queries)
 
@@ -201,6 +253,9 @@ class TwoWayAttentionBlock(nn.Module):
         attn_out = self.cross_attn_image_to_token(q=k, k=q, v=queries)
         keys = keys + attn_out
         keys = self.norm4(keys)
+
+        if return_attn:
+            return queries, keys, token_to_all_attn
 
         return queries, keys
     
@@ -253,7 +308,13 @@ class CrossPersonAttentionBlock(nn.Module):
 
 
     def forward(
-        self, queries: Tensor, keys: Tensor, query_pe: Tensor, key_pe: Tensor, crossperson: bool,
+        self,
+        queries: Tensor,
+        keys: Tensor,
+        query_pe: Tensor,
+        key_pe: Tensor,
+        crossperson: bool,
+        return_attn: bool = False,
     ) -> Tuple[Tensor, Tensor]:
         # Token-Prompt Attention
         if self.skip_first_layer_pe:
@@ -279,7 +340,10 @@ class CrossPersonAttentionBlock(nn.Module):
         # Token-Image Attention
         q = queries + query_pe
         k = keys + key_pe
-        attn_out = self.cross_attn_token_to_image(q=q, k=k, v=keys)
+        if return_attn:
+            attn_out, token_to_all_attn = self.cross_attn_token_to_image(q=q, k=k, v=keys, return_attn=True)
+        else:
+            attn_out = self.cross_attn_token_to_image(q=q, k=k, v=keys)
         queries = queries + attn_out
         queries = self.norm3(queries)
 
@@ -294,6 +358,9 @@ class CrossPersonAttentionBlock(nn.Module):
         attn_out = self.cross_attn_image_to_token(q=k, k=q, v=queries)
         keys = keys + attn_out
         keys = self.norm5(keys)
+
+        if return_attn:
+            return queries, keys, token_to_all_attn
 
         return queries, keys
     

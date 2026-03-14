@@ -373,51 +373,50 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
         masks = sampled_masks_list.float() * 255.0
         predictions["sampled_idx_list"] = sampled_idx_list
 
-        if self.cfg.enable_vggt_mask_encoder:
-            B, S, C, H, W = images.shape
-            masks = (255 - masks.to(images.device)) / 255.0  # invert mask: human region is 0, non-human region is 1, to be used as input to the mask encoder
+        B, S, C, H, W = images.shape
+        masks = (255 - masks.to(images.device)) / 255.0  # invert mask: human region is 0, non-human region is 1, to be used as input to the mask encoder
 
-            mask_prob = self.cfg.mask_prob
-            if mask_prob > 0: 
-                # [B] batch level random masking
-                apply_mask = torch.rand(B, device=images.device) < mask_prob
-                predictions["apply_mask"] = apply_mask
+        # mask_prob = self.cfg.mask_prob
+        # if mask_prob > 0: 
+        #     # [B] batch level random masking
+        #     apply_mask = torch.rand(B, device=images.device) < mask_prob
+        #     predictions["apply_mask"] = apply_mask
 
-            patch_h, patch_w = images.shape[-2] // self.aggregator.patch_size, images.shape[-1] // self.aggregator.patch_size
-
-            mask_size = (H, W)
+        patch_h, patch_w = images.shape[-2] // self.aggregator.patch_size, images.shape[-1] // self.aggregator.patch_size
+        mask_size = (H, W)
+        if self.cfg.direct_patch_mask == True:
+            mask_size = (patch_h, patch_w)
+        elif self.cfg.enable_vggt_mask_encoder == True:
+            mask_size = (patch_h * 4, patch_w * 4)
+        patch_mask = F.interpolate(masks.view(B * S, 1, H, W), size=mask_size, mode="nearest")  # (B*S, 1, patch_h, patch_w)
+        patch_mask = patch_mask.view(B, S, -1)
+        masked_embeddings_list = []
+        for layer_idx in self.intermediate_layer_idx:
             if self.cfg.direct_patch_mask == True:
-                mask_size = (patch_h, patch_w)
-            elif self.cfg.enable_vggt_mask_encoder == True:
-                mask_size = (patch_h * 4, patch_w * 4)
-            patch_mask = F.interpolate(masks.view(B * S, 1, H, W), size=mask_size, mode="nearest")  # (B*S, 1, patch_h, patch_w)
-            patch_mask = patch_mask.view(B, S, -1)
-            masked_embeddings_list = []
-            for layer_idx in self.intermediate_layer_idx:
-                if self.cfg.direct_patch_mask == True:
-                    x = aggregated_tokens_list[layer_idx][:, :, patch_start_idx:] * patch_mask.unsqueeze(-1)
-                else:
-                    x = aggregated_tokens_list[layer_idx][:, :, patch_start_idx:]
+                x = aggregated_tokens_list[layer_idx][:, :, patch_start_idx:] * patch_mask.unsqueeze(-1)
+            else:
+                x = aggregated_tokens_list[layer_idx][:, :, patch_start_idx:]
 
-                patch_mask = patch_mask if apply_mask is None else patch_mask * apply_mask[:, None, None]  # apply batch-level masking
-                mask_embedding = self.mask_encoder(patch_mask.view(B*S, 1, patch_h * 4, patch_w * 4))
-                # mask_embedding:  torch.Size([50, 2048, 37, 37])                                                         
-                # x:  torch.Size([10, 5, 1369, 2048]) 
-                mask_embedding = mask_embedding.permute(0, 2, 3, 1).reshape(B, S, patch_h * patch_w, -1)  # (B*S, patch_h, patch_w, embed_dim)
-                # x = fuse_net(x, mask_embedding)
-                masked_embeddings_list.append(x)
+            # patch_mask = patch_mask if apply_mask is None else patch_mask * apply_mask[:, None, None]  # apply batch-level masking
+            # mask_embedding = self.mask_encoder(patch_mask.view(B*S, 1, patch_h * 4, patch_w * 4))
+            # mask_embedding:  torch.Size([50, 2048, 37, 37])                                                         
+            # x:  torch.Size([10, 5, 1369, 2048]) 
+            # mask_embedding = mask_embedding.permute(0, 2, 3, 1).reshape(B, S, patch_h * patch_w, -1)  # (B*S, patch_h, patch_w, embed_dim)
+            # x = fuse_net(x, mask_embedding)
+            masked_embeddings_list.append(x)
             
-            mask_point_map, mask_point_map_conf = self.point_mask_head(masked_embeddings_list, images, patch_start_idx=0)
-            mask_depth_map, mask_depth_map_conf = self.depth_mask_head(masked_embeddings_list, images, patch_start_idx=0)
-            mask_dp_map, mask_dp_map_conf = self.densepose_mask_head(masked_embeddings_list, images, patch_start_idx=0)
-            predictions["pointmaps_mask"] = mask_point_map
-            predictions["pointmaps_conf_mask"] = mask_point_map_conf
-            predictions["depth_mask"] = mask_depth_map
-            predictions["depth_conf_mask"] = mask_depth_map_conf
-            predictions["densepose_maps_mask"] = mask_dp_map
-            predictions["densepose_maps_conf_mask"] = mask_dp_map_conf
+            # mask_point_map, mask_point_map_conf = self.point_mask_head(masked_embeddings_list, images, patch_start_idx=0)
+            # mask_depth_map, mask_depth_map_conf = self.depth_mask_head(masked_embeddings_list, images, patch_start_idx=0)
+            # mask_dp_map, mask_dp_map_conf = self.densepose_mask_head(masked_embeddings_list, images, patch_start_idx=0)
+            # predictions["pointmaps_mask"] = mask_point_map
+            # predictions["pointmaps_conf_mask"] = mask_point_map_conf
+            # predictions["depth_mask"] = mask_depth_map
+            # predictions["depth_conf_mask"] = mask_depth_map_conf
+            # predictions["densepose_maps_mask"] = mask_dp_map
+            # predictions["densepose_maps_conf_mask"] = mask_dp_map_conf
 
         if self.cfg.enable_smplx:
+            B, S, C, H, W = images.shape
             images_hmr = images.reshape(-1, C, H, W).permute(0, 2, 3, 1)
             normalization = Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
             images_resized = []
@@ -485,55 +484,55 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
         )
         predictions["pointmaps_variant"] = pointmaps_variant
         predictions["pointmaps_variant_conf"] = pointmaps_variant_conf
+        
 
+        B, S, C, H, W = images.shape
+        masks = (255 - masks.to(images.device)) / 255.0  # invert mask: human region is 0, non-human region is 1, to be used as input to the mask encoder
 
-        if "depth_head" in self.__dict__ and self.depth_head is not None:
-            depth, depth_conf = self.depth_head(
-                aggregated_tokens_list, images=images, patch_start_idx=patch_start_idx
-            )
-            predictions["depth"] = depth
-            predictions["depth_conf"] = depth_conf
+        patch_h, patch_w = images.shape[-2] // self.aggregator.patch_size, images.shape[-1] // self.aggregator.patch_size
+        mask_size = (H, W)
+        if self.cfg.direct_patch_mask == True:
+            mask_size = (patch_h, patch_w)
+        elif self.cfg.enable_vggt_mask_encoder == True:
+            mask_size = (patch_h * 4, patch_w * 4)
+        patch_mask = F.interpolate(masks.view(B * S, 1, H, W), size=mask_size, mode="nearest")  # (B*S, 1, patch_h, patch_w)
+        patch_mask = patch_mask.view(B, S, -1)
+        masked_embeddings_list = []
+        for layer_idx in self.intermediate_layer_idx:
+            if self.cfg.direct_patch_mask == True:
+                x = aggregated_tokens_list[layer_idx][:, :, patch_start_idx:] * patch_mask.unsqueeze(-1)
+            else:
+                x = aggregated_tokens_list[layer_idx][:, :, patch_start_idx:]
+            masked_embeddings_list.append(x)
 
         if self.cfg.enable_smplx:
             B, S, C, H, W = images.shape
             images_hmr = images.reshape(-1, C, H, W).permute(0, 2, 3, 1)
             normalization = Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
-            
             images_resized = []
             for i in range(images_hmr.shape[0]):
                 images_resized.append(pad_image((images_hmr[i] * 255).cpu().numpy().astype(np.uint8), 896, None))
-            
+
             images_interpolate = torch.from_numpy(np.array(images_resized)).to(images.device).float().permute(0, 3, 1, 2) / 255.0
             images_interpolate_normalized = normalization(images_interpolate)
             if self.cfg.smplx_cfg.enable_phmr_encoder:
                 image_embeddings = self.image_encoder(images_interpolate_normalized) # torch.Size([B*S, 2048, 64, 64])
-                cam_int_b = self.cam_int.expand(B*S, -1, -1).to(image_embeddings.device)
+                # cam_int_b = self.cam_int.expand(B*S, -1, -1).to(image_embeddings.device)
+                cam_int_b = pred_intrinsics.reshape(B*S, 3, 3)
                 image_embeddings = self.cam_encoder(image_embeddings, cam_int_b)
             else:
                 image_embeddings = None
-
-            masks = masks.float()
+            
             sparse_prompt_embeddings, dense_prompt_embeddings = self.prompt_encoder(boxes=None, masks=masks.reshape(-1, *masks.shape[2:]))
             img_pe = self.prompt_encoder.get_dense_pe()
-            # get masked geometry embeddings
+
             geometry_embeddings_list = []
-            masks = masks.to(images.device) / 255.0
-            patch_h, patch_w = images.shape[-2] // self.aggregator.patch_size, images.shape[-1] // self.aggregator.patch_size
-            # downsample to patch resolution
-            patch_mask = F.interpolate(
-                masks.view(B * S, 1, H, W),
-                size=(patch_h, patch_w),
-                mode="nearest"
-            )  # (B*S, 1, patch_h, patch_w)
-            patch_mask = patch_mask.view(B, S, -1)
-            for layer_idx in self.point_head.intermediate_layer_idx:
-                x = aggregated_tokens_list[layer_idx][:, :, patch_start_idx:]
-                #  * patch_mask.unsqueeze(-1)
-                geometry_embeddings_list.append(self.geometry_injector(x.reshape(B*S, patch_h, patch_w, -1)))
-            # reverse
+            
+            for i, layer_idx in enumerate(self.intermediate_layer_idx):
+                geometry_embeddings_list.append(self.geometry_injector(masked_embeddings_list[i].reshape(B*S, patch_h, patch_w, -1)))
             geometry_embeddings_list = geometry_embeddings_list[::-1]
             smplx_params, scale = self.smpl_decoder(
-                pred_intrinsics.reshape(B*S, 3, 3).to(image_embeddings.device) if use_gt_intri == False else batch["K_fullimg"].reshape(B*S, 3, 3).to(image_embeddings.device),
+                pred_intrinsics.reshape(B*S, 3, 3), 
                 geometry_embeddings_list, 
                 image_embeddings, 
                 img_pe, 
@@ -541,7 +540,6 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
                 dense_prompt_embeddings, 
                 crossperson=False
             )
-
             smplx_params = smplx_params.reshape(B, S, -1)
             scale = scale.reshape(B, S, -1)
             predictions["smplx_params"] = smplx_params
@@ -552,6 +550,14 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
     def load_state_dict(self, ckpt, **kw):
 
         if self.enable_smplx:
+            densepose_pretrained_ckpt_path = self.cfg.densepose_pretrain_ckpt_path
+            weight = torch.load(densepose_pretrained_ckpt_path, map_location='cuda', weights_only=True)
+            # print("weight: ", weight.keys())
+            ckpt_densepose = weight["model"]
+            ckpt_densepose = {k: v for k, v in ckpt_densepose.items() if k not in ckpt}
+            # merge without overwriting
+            ckpt = {**ckpt, **ckpt_densepose}
+
             phmr_pretrained_ckpt_path = self.cfg.smplx_cfg.PHMR_PRETRAINED_CKPT_PATH
 
             weight = torch.load(phmr_pretrained_ckpt_path, map_location='cuda', weights_only=True)
@@ -567,7 +573,7 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
         ckpt = {k:v for k, v in ckpt.items() if k.split('.')[0] not in exclude}
         ckpt = {k:v for k, v in ckpt.items() if len(k.split('.')) > 1 and k.split('.')[1] != "clip_encoder"}
         
-        if self.cfg.stage == "finetune":
+        if self.cfg.stage == "finetune" and self.mode == "training":
             new_ckpt = {}
             for k, v in ckpt.items():
                 if k.startswith("point_head"):

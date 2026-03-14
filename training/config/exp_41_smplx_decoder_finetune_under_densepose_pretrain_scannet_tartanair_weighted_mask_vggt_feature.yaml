@@ -2,7 +2,7 @@ defaults:
   - default_dataset.yaml
 
 # exp_name: exp_22_vggt_phmr_896to518_w_chamfer
-exp_name: exp_33_smplx_decoder_finetune_with_feature_mask_under_pretrain
+exp_name: exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_mask_vggt_feature
 img_size: 518
 num_workers: 8
 seed_value: 42
@@ -187,7 +187,7 @@ logging:
 
 checkpoint:
   save_dir: logs/${exp_name}/ckpts
-  save_freq: 2
+  save_freq: 5
   # resume_checkpoint_path: null
   # dinov2_vitg14_pretrain.pth  dinov2_vitl14_pretrain.pth  vdpm_model.pt
   # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_07_only_variant_densepose_pretrain/ckpts/checkpoint_20.pt
@@ -198,7 +198,7 @@ checkpoint:
   # resume_checkpoint_path: /home/boaoshi/vggt/training/logs/exp006/ckpts/checkpoint_100.pt
   # resume_checkpoint_path: /home/boaoshi/vggt/training/logs/exp002/ckpts/checkpoint_100.pt
   # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/pretrained_model/vggt/model.pt
-  resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_31_train_vggt_backbone_scannet_tartanair_weighted/ckpts/checkpoint_8.pt
+  resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_31_train_vggt_backbone_scannet_tartanair_weighted/ckpts/checkpoint_18.pt
   # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_21_vggt_phmr_896to518/ckpts/checkpoint_40.pt
   # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_21_vggt_phmr_896to518/ckpts/checkpoint_60.pt
   # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_19_VGGT_backbone_phmr_decoder/ckpts/checkpoint_40.pt
@@ -353,10 +353,11 @@ model:
     stage: "finetune"
     enable_densepose: False
     enable_vggt_mask_encoder: False
-    direct_patch_mask: False
+    direct_patch_mask: True
     enable_smplx: True
     enable_invariant_pointmap: False
     decoder_enable_mask: False
+    densepose_pretrain_ckpt_path: "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_31_train_vggt_backbone_scannet_tartanair_weighted/ckpts/checkpoint_18.pt"
 
     smplx_cfg:
       BACKBONE: 'dinov2_vitl14'

@@ -7,8 +7,14 @@
 import torch
 from torch import nn
 from torch.nn import functional as F
+import os
+import cv2
+import numpy as np
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 
-from typing import List, Tuple, Type
+from typing import Dict, List, Tuple, Type
 
 from .common import LayerNorm2d
 # from prompt_hmr.smpl_family import SMPLX
@@ -62,6 +68,8 @@ class SMPLDecoder(nn.Module):
         sparse_prompt_embeddings: torch.Tensor,
         dense_prompt_embeddings: torch.Tensor,
         crossperson: bool,
+        save_attn: bool = False,
+        attn_output_dir: str = "./output_attn",
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Predict masks given image and prompt embeddings.
@@ -94,7 +102,18 @@ class SMPLDecoder(nn.Module):
             for i in range(len(geometry_embeddings_list)):
                 geometry_embeddings_list[i] = geometry_embeddings_list[i].permute(0, 3, 1, 2)
         # Run the transformer
-        hs, src = self.transformer(src, pos_src, geometry_embeddings_list, tokens, crossperson=crossperson)
+        if save_attn:
+            hs, src, attn_outputs = self.transformer(
+                src,
+                pos_src,
+                geometry_embeddings_list,
+                tokens,
+                crossperson=crossperson,
+                return_attn=True,
+            )
+            self._save_attention_heatmaps(attn_outputs, attn_output_dir)
+        else:
+            hs, src = self.transformer(src, pos_src, geometry_embeddings_list, tokens, crossperson=crossperson)
         smpl_token, loc_token, scale_token = hs[:, :3, :].permute(1, 0, 2)
 
         # Predictions
@@ -126,6 +145,95 @@ class SMPLDecoder(nn.Module):
         t_full = torch.stack([tx, ty, tz], dim=-1)
 
         return t_full
+
+    def _save_attention_heatmaps(self, attn_outputs: Dict[str, List[torch.Tensor]], output_dir: str) -> None:
+        os.makedirs(output_dir, exist_ok=True)
+
+        token_names = ["smpl", "loc", "scale"]
+        image_attn_layers = attn_outputs.get("token_to_image", [])
+        geometry_attn_layers = attn_outputs.get("token_to_geometry", [])
+        final_image_maps = attn_outputs.get("final_token_to_image", None)
+        final_geometry_maps = attn_outputs.get("final_token_to_geometry", None)
+        num_layers = min(len(image_attn_layers), len(geometry_attn_layers))
+
+        for layer_idx in range(num_layers):
+            image_maps = image_attn_layers[layer_idx]
+            geometry_maps = geometry_attn_layers[layer_idx]
+            if image_maps.shape[0] == 0:
+                continue
+
+            image_maps = image_maps.detach().float().cpu().numpy()
+            geometry_maps = geometry_maps.detach().float().cpu().numpy()
+
+            for batch_idx in range(image_maps.shape[0]):
+                sample_dir = os.path.join(output_dir, f"sample_{batch_idx:04d}")
+                os.makedirs(sample_dir, exist_ok=True)
+                num_tokens = min(image_maps.shape[1], len(token_names))
+
+                for token_idx in range(num_tokens):
+                    token_name = token_names[token_idx]
+                    self._write_single_heatmap(
+                        image_maps[batch_idx, token_idx],
+                        os.path.join(sample_dir, f"layer_{layer_idx}_token_{token_name}_to_image.png"),
+                        title=f"Layer {layer_idx} | Token: {token_name} | Cross-Attn to Image Patches",
+                    )
+                    self._write_single_heatmap(
+                        geometry_maps[batch_idx, token_idx],
+                        os.path.join(sample_dir, f"layer_{layer_idx}_token_{token_name}_to_geometry.png"),
+                        title=f"Layer {layer_idx} | Token: {token_name} | Cross-Attn to Geometry Patches",
+                    )
+
+        if final_image_maps is not None and final_geometry_maps is not None:
+            final_image_maps = final_image_maps.detach().float().cpu().numpy()
+            final_geometry_maps = final_geometry_maps.detach().float().cpu().numpy()
+
+            for batch_idx in range(final_image_maps.shape[0]):
+                sample_dir = os.path.join(output_dir, f"sample_{batch_idx:04d}")
+                os.makedirs(sample_dir, exist_ok=True)
+                num_tokens = min(final_image_maps.shape[1], len(token_names))
+
+                for token_idx in range(num_tokens):
+                    token_name = token_names[token_idx]
+                    self._write_single_heatmap(
+                        final_image_maps[batch_idx, token_idx],
+                        os.path.join(sample_dir, f"final_layer_token_{token_name}_to_image.png"),
+                        title=f"Final Layer | Token: {token_name} | Cross-Attn to Image Patches",
+                    )
+                    self._write_single_heatmap(
+                        final_geometry_maps[batch_idx, token_idx],
+                        os.path.join(sample_dir, f"final_layer_token_{token_name}_to_geometry.png"),
+                        title=f"Final Layer | Token: {token_name} | Cross-Attn to Geometry Patches",
+                    )
+
+    @staticmethod
+    def _write_single_heatmap(attn_map_2d: np.ndarray, save_path: str, title: str) -> None:
+        attn_min = float(attn_map_2d.min())
+        attn_max = float(attn_map_2d.max())
+
+        if attn_max > attn_min:
+            attn_norm = (attn_map_2d - attn_min) / (attn_max - attn_min)
+        else:
+            attn_norm = np.zeros_like(attn_map_2d)
+
+        fig, ax = plt.subplots(figsize=(7.2, 6.0), dpi=150)
+        im = ax.imshow(attn_norm, cmap="magma", vmin=0.0, vmax=1.0, origin="upper")
+        ax.set_title(title, fontsize=10)
+        ax.set_xlabel("Patch X")
+        ax.set_ylabel("Patch Y")
+        cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+        cbar.set_label("Normalized Attention", rotation=90)
+        ax.text(
+            0.01,
+            0.01,
+            f"min={attn_min:.4f}, max={attn_max:.4f}",
+            transform=ax.transAxes,
+            fontsize=8,
+            color="white",
+            bbox={"facecolor": "black", "alpha": 0.55, "pad": 3},
+        )
+        fig.tight_layout()
+        fig.savefig(save_path)
+        plt.close(fig)
     
 
     def initialize(self,):

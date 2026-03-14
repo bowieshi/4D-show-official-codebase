@@ -1,9 +1,12 @@
 import hydra
 import os
 import cv2
+import json
+from datetime import datetime
 from omegaconf import DictConfig, OmegaConf
 import sys
 import torch
+import numpy as np
 sys.path.append("/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR")  # Add parent directory to sys.path
 
 # # Dataset
@@ -65,6 +68,33 @@ class VGGTLightningWrapper():
 import os
 import cv2
 import torch
+
+
+def _compute_metrics_avg(metric_aggregator):
+    metrics_avg = {}
+    for key, seq_dict in metric_aggregator.items():
+        if len(seq_dict) == 0:
+            continue
+        metrics_avg[key] = float(np.concatenate(list(seq_dict.values())).mean())
+    return metrics_avg
+
+
+def _save_eval_results(dataset_name, metric):
+    eval_root = os.path.dirname(os.path.abspath(__file__))
+    output_dir = os.path.join(eval_root, "eval_results")
+    os.makedirs(output_dir, exist_ok=True)
+
+    metrics_avg = _compute_metrics_avg(metric.metric_aggregator)
+    payload = {
+        "dataset": dataset_name,
+        "timestamp": datetime.now().isoformat(timespec="seconds"),
+        "metrics_avg": metrics_avg,
+    }
+    file_path = os.path.join(output_dir, f"{dataset_name}_results.json")
+    with open(file_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+
+    print(f"Saved evaluation results to: {file_path}")
 
 
 def preprocess_bbx_3dpw(batch):
@@ -207,7 +237,7 @@ def preprocess_bbx_RICH(batch):
     return batch
 
 if __name__ == "__main__":
-    eval_dataset = "rich"  # or "emdb"
+    eval_dataset = "emdb1"  # or "emdb"
     model_cfg_path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/default_smplx_decoder.yaml"
     model_cfg = OmegaConf.load(model_cfg_path)
     path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_29_train_smplx_decoder/ckpts/checkpoint_30.pt"
@@ -229,6 +259,7 @@ if __name__ == "__main__":
             batch["B"] = 1
             metric.on_predict_batch_end(None, None, pred["net_outputs"], batch, idx)
 
+        _save_eval_results("3dpw", metric)
         metric.on_predict_epoch_end()
 
     elif eval_dataset == "emdb1" or eval_dataset == "emdb2":
@@ -248,6 +279,7 @@ if __name__ == "__main__":
             batch["B"] = 1
             metric.on_predict_batch_end(None, None, pred["net_outputs"], batch, idx)
 
+        _save_eval_results(eval_dataset, metric)
         metric.on_predict_epoch_end()
     
     elif eval_dataset == "rich":
@@ -271,6 +303,7 @@ if __name__ == "__main__":
             batch["B"] = 1
             metric.on_predict_batch_end(None, None, pred["net_outputs"], batch, idx)
 
+        _save_eval_results("rich", metric)
         metric.on_predict_epoch_end()
 
 
