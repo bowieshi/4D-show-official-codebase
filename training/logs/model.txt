@@ -231,6 +231,12 @@ VGGT(
             (v_proj): Linear(in_features=1024, out_features=512, bias=True)
             (out_proj): Linear(in_features=512, out_features=1024, bias=True)
           )
+          (cross_attn_scale_token_to_geometry): Attention(
+            (q_proj): Linear(in_features=1024, out_features=512, bias=True)
+            (k_proj): Linear(in_features=1024, out_features=512, bias=True)
+            (v_proj): Linear(in_features=1024, out_features=512, bias=True)
+            (out_proj): Linear(in_features=512, out_features=1024, bias=True)
+          )
           (norm3): LayerNorm((1024,), eps=1e-05, elementwise_affine=True)
           (mlp): MLPBlock(
             (lin1): Linear(in_features=1024, out_features=1024, bias=True)
@@ -249,6 +255,12 @@ VGGT(
         )
       )
       (final_attn_token_to_image): Attention(
+        (q_proj): Linear(in_features=1024, out_features=512, bias=True)
+        (k_proj): Linear(in_features=1024, out_features=512, bias=True)
+        (v_proj): Linear(in_features=1024, out_features=512, bias=True)
+        (out_proj): Linear(in_features=512, out_features=1024, bias=True)
+      )
+      (final_attn_scale_token_to_geometry): Attention(
         (q_proj): Linear(in_features=1024, out_features=512, bias=True)
         (k_proj): Linear(in_features=1024, out_features=512, bias=True)
         (v_proj): Linear(in_features=1024, out_features=512, bias=True)

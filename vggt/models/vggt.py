@@ -538,7 +538,8 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
                 img_pe, 
                 sparse_prompt_embeddings, 
                 dense_prompt_embeddings, 
-                crossperson=False
+                crossperson=False, 
+                save_attn=True
             )
             smplx_params = smplx_params.reshape(B, S, -1)
             scale = scale.reshape(B, S, -1)

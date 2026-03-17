@@ -19,6 +19,10 @@ import os
 from .common import MLPBlock
 
 
+def _init_attention_from_source(target_attn: nn.Module, source_attn: nn.Module) -> None:
+    target_attn.load_state_dict(source_attn.state_dict())
+
+
 class TwoWayTransformer(nn.Module):
     def __init__(
         self,
@@ -69,6 +73,10 @@ class TwoWayTransformer(nn.Module):
         self.final_attn_token_to_image = Attention(
             embedding_dim, num_heads, downsample_rate=attention_downsample_rate
         )
+        self.final_attn_scale_token_to_geometry = Attention(
+            embedding_dim, num_heads, downsample_rate=attention_downsample_rate
+        )
+        _init_attention_from_source(self.final_attn_scale_token_to_geometry, self.final_attn_token_to_image)
         self.norm_final_attn = nn.LayerNorm(embedding_dim)
 
     def forward(
@@ -122,6 +130,7 @@ class TwoWayTransformer(nn.Module):
                     query_pe=point_embedding,
                     key_pe=image_pe,
                     crossperson=crossperson,
+                    image_token_count=hmr_feature_size,
                     return_attn=True,
                 )
                 token_to_all_attn = token_to_all_attn.mean(dim=1)
@@ -142,6 +151,7 @@ class TwoWayTransformer(nn.Module):
                     query_pe=point_embedding,
                     key_pe=image_pe,
                     crossperson=crossperson,
+                    image_token_count=hmr_feature_size,
                 )
 
         # Apply the final attention layer from the points to the image
@@ -151,6 +161,28 @@ class TwoWayTransformer(nn.Module):
             attn_out, final_token_to_all_attn = self.final_attn_token_to_image(q=q, k=k, v=keys, return_attn=True)
         else:
             attn_out = self.final_attn_token_to_image(q=q, k=k, v=keys)
+
+        if queries.shape[1] > 2 and keys.shape[1] > hmr_feature_size:
+            q_scale = q[:, 2:3, :]
+            k_geom = k[:, hmr_feature_size:, :]
+            v_geom = keys[:, hmr_feature_size:, :]
+
+            if return_attn:
+                scale_attn_out, final_scale_to_geometry_attn = self.final_attn_scale_token_to_geometry(
+                    q=q_scale,
+                    k=k_geom,
+                    v=v_geom,
+                    return_attn=True,
+                )
+                final_token_to_all_attn = final_token_to_all_attn.clone()
+                final_token_to_all_attn[:, :, 2:3, :hmr_feature_size] = 0.0
+                final_token_to_all_attn[:, :, 2:3, hmr_feature_size:] = final_scale_to_geometry_attn
+            else:
+                scale_attn_out = self.final_attn_scale_token_to_geometry(q=q_scale, k=k_geom, v=v_geom)
+
+            attn_out = attn_out.clone()
+            attn_out[:, 2:3, :] = scale_attn_out
+
         queries = queries + attn_out
         queries = self.norm_final_attn(queries)
 
@@ -201,6 +233,10 @@ class TwoWayAttentionBlock(nn.Module):
         self.cross_attn_token_to_image = Attention(
             embedding_dim, num_heads, downsample_rate=attention_downsample_rate
         )
+        self.cross_attn_scale_token_to_geometry = Attention(
+            embedding_dim, num_heads, downsample_rate=attention_downsample_rate
+        )
+        _init_attention_from_source(self.cross_attn_scale_token_to_geometry, self.cross_attn_token_to_image)
         self.norm2 = nn.LayerNorm(embedding_dim)
 
         self.mlp = MLPBlock(embedding_dim, mlp_dim, activation)
@@ -222,6 +258,7 @@ class TwoWayAttentionBlock(nn.Module):
         **kwargs,
     ) -> Tuple[Tensor, Tensor]:
         return_attn = kwargs.get("return_attn", False)
+        image_token_count = kwargs.get("image_token_count", None)
 
         # Self attention block
         if self.skip_first_layer_pe:
@@ -239,6 +276,28 @@ class TwoWayAttentionBlock(nn.Module):
             attn_out, token_to_all_attn = self.cross_attn_token_to_image(q=q, k=k, v=keys, return_attn=True)
         else:
             attn_out = self.cross_attn_token_to_image(q=q, k=k, v=keys)
+
+        if image_token_count is not None and queries.shape[1] > 2 and keys.shape[1] > image_token_count:
+            q_scale = q[:, 2:3, :]
+            k_geom = k[:, image_token_count:, :]
+            v_geom = keys[:, image_token_count:, :]
+
+            if return_attn:
+                scale_attn_out, scale_to_geometry_attn = self.cross_attn_scale_token_to_geometry(
+                    q=q_scale,
+                    k=k_geom,
+                    v=v_geom,
+                    return_attn=True,
+                )
+                token_to_all_attn = token_to_all_attn.clone()
+                token_to_all_attn[:, :, 2:3, :image_token_count] = 0.0
+                token_to_all_attn[:, :, 2:3, image_token_count:] = scale_to_geometry_attn
+            else:
+                scale_attn_out = self.cross_attn_scale_token_to_geometry(q=q_scale, k=k_geom, v=v_geom)
+
+            attn_out = attn_out.clone()
+            attn_out[:, 2:3, :] = scale_attn_out
+
         queries = queries + attn_out
         queries = self.norm2(queries)
 
@@ -293,6 +352,10 @@ class CrossPersonAttentionBlock(nn.Module):
         self.cross_attn_token_to_image = Attention(
             embedding_dim, num_heads, downsample_rate=attention_downsample_rate
         )
+        self.cross_attn_scale_token_to_geometry = Attention(
+            embedding_dim, num_heads, downsample_rate=attention_downsample_rate
+        )
+        _init_attention_from_source(self.cross_attn_scale_token_to_geometry, self.cross_attn_token_to_image)
         self.norm3 = nn.LayerNorm(embedding_dim)
 
         self.mlp = MLPBlock(embedding_dim, mlp_dim, activation)
@@ -314,6 +377,7 @@ class CrossPersonAttentionBlock(nn.Module):
         query_pe: Tensor,
         key_pe: Tensor,
         crossperson: bool,
+        image_token_count: int = None,
         return_attn: bool = False,
     ) -> Tuple[Tensor, Tensor]:
         # Token-Prompt Attention
@@ -344,6 +408,28 @@ class CrossPersonAttentionBlock(nn.Module):
             attn_out, token_to_all_attn = self.cross_attn_token_to_image(q=q, k=k, v=keys, return_attn=True)
         else:
             attn_out = self.cross_attn_token_to_image(q=q, k=k, v=keys)
+
+        if image_token_count is not None and queries.shape[1] > 2 and keys.shape[1] > image_token_count:
+            q_scale = q[:, 2:3, :]
+            k_geom = k[:, image_token_count:, :]
+            v_geom = keys[:, image_token_count:, :]
+
+            if return_attn:
+                scale_attn_out, scale_to_geometry_attn = self.cross_attn_scale_token_to_geometry(
+                    q=q_scale,
+                    k=k_geom,
+                    v=v_geom,
+                    return_attn=True,
+                )
+                token_to_all_attn = token_to_all_attn.clone()
+                token_to_all_attn[:, :, 2:3, :image_token_count] = 0.0
+                token_to_all_attn[:, :, 2:3, image_token_count:] = scale_to_geometry_attn
+            else:
+                scale_attn_out = self.cross_attn_scale_token_to_geometry(q=q_scale, k=k_geom, v=v_geom)
+
+            attn_out = attn_out.clone()
+            attn_out[:, 2:3, :] = scale_attn_out
+
         queries = queries + attn_out
         queries = self.norm3(queries)
 

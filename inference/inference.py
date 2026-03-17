@@ -49,14 +49,17 @@ def paste_to_square(data_dict, target_size):
     # Create new square images and masks
     square_images = torch.ones((T, C, target_size, target_size), dtype=images.dtype)
     square_masks = torch.zeros((1, T, target_size, target_size), dtype=masks.dtype)
+    valid_image_mask = torch.zeros((T, target_size, target_size), dtype=torch.bool)
     # Paste original images and masks into the center of the square canvas
     x_offset = (target_size - W) // 2
     y_offset = (target_size - H) // 2
     square_images[:, :, y_offset:y_offset+H, x_offset:x_offset+W] = images
     square_masks[:, :, y_offset:y_offset+H, x_offset:x_offset+W] = masks
+    valid_image_mask[:, y_offset:y_offset+H, x_offset:x_offset+W] = True
     # Update data_dict with new square images and masks
     data_dict["images"] = square_images
     data_dict["human_masks"] = square_masks
+    data_dict["valid_image_mask"] = valid_image_mask
 
     if "K_fullimg" in data_dict:
         origin_size = data_dict["origin_size"]  # (H_img, W_img)
@@ -86,7 +89,130 @@ def paste_to_square(data_dict, target_size):
 
     return data_dict
 
-def post_process_results(results):
+def smooth_translation_outliers(translations, window_size=30, sigma_thresh=3.5, min_abs_thresh=0.10):
+    """
+    Robustly smooth only outlier translation frames while preserving valid estimates.
+
+    Args:
+        translations: Tensor [S, 3]
+        window_size: Odd window size for local robust statistics.
+        sigma_thresh: Robust z-score threshold for outlier detection.
+        min_abs_thresh: Minimum absolute distance (in translation units) from local median
+                        before a frame can be marked as outlier.
+
+    Returns:
+        smoothed_translations: Tensor [S, 3]
+    """
+    if translations is None or translations.ndim != 2 or translations.shape[-1] != 3:
+        return translations
+
+    num_frames = translations.shape[0]
+    if num_frames < 3:
+        return translations
+
+    if window_size % 2 == 0:
+        window_size += 1
+    half_window = window_size // 2
+
+    smoothed = translations.clone()
+    device = translations.device
+
+    is_outlier = torch.zeros(num_frames, dtype=torch.bool, device=device)
+
+    for idx in range(num_frames):
+        start = max(0, idx - half_window)
+        end = min(num_frames, idx + half_window + 1)
+
+        window = translations[start:end]
+        if window.shape[0] < 3:
+            continue
+
+        local_median = torch.median(window, dim=0).values
+        diff_norm = torch.norm(window - local_median, dim=1)
+
+        mad = torch.median(torch.abs(diff_norm - torch.median(diff_norm)))
+        robust_scale = 1.4826 * mad
+
+        distance_to_median = torch.norm(translations[idx] - local_median)
+
+        if robust_scale < 1e-6:
+            if distance_to_median > min_abs_thresh:
+                is_outlier[idx] = True
+        else:
+            robust_z = distance_to_median / robust_scale
+            if robust_z > sigma_thresh and distance_to_median > min_abs_thresh:
+                is_outlier[idx] = True
+
+    if not is_outlier.any():
+        return smoothed
+
+    valid_mask = ~is_outlier
+
+    for idx in torch.where(is_outlier)[0].tolist():
+        prev_idx = idx - 1
+        while prev_idx >= 0 and not valid_mask[prev_idx]:
+            prev_idx -= 1
+
+        next_idx = idx + 1
+        while next_idx < num_frames and not valid_mask[next_idx]:
+            next_idx += 1
+
+        if prev_idx >= 0 and next_idx < num_frames:
+            alpha = (idx - prev_idx) / float(next_idx - prev_idx)
+            smoothed[idx] = (1.0 - alpha) * smoothed[prev_idx] + alpha * smoothed[next_idx]
+        elif prev_idx >= 0:
+            smoothed[idx] = smoothed[prev_idx]
+        elif next_idx < num_frames:
+            smoothed[idx] = smoothed[next_idx]
+
+    return smoothed
+
+def smooth_translation_gaussian(translations, gaussian_sigma=14.0, window_size=60, sigma_thresh=3.5, min_abs_thresh=0.10):
+    """
+    First interpolates detected outlier frames (same logic as smooth_translation_outliers),
+    then applies Gaussian smoothing across the full sequence.
+
+    Args:
+        translations: Tensor [S, 3]
+        gaussian_sigma: Std-dev (in frames) for the Gaussian kernel applied to the full sequence.
+        window_size, sigma_thresh, min_abs_thresh: forwarded to the outlier detector.
+
+    Returns:
+        smoothed_translations: Tensor [S, 3]
+    """
+    if translations is None or translations.ndim != 2 or translations.shape[-1] != 3:
+        return translations
+
+    num_frames = translations.shape[0]
+    if num_frames < 3:
+        return translations
+
+    # Step 1: interpolate outlier frames
+    interp = smooth_translation_outliers(
+        translations,
+        window_size=window_size,
+        sigma_thresh=sigma_thresh,
+        min_abs_thresh=min_abs_thresh,
+    )
+
+    # Step 2: build 1-D Gaussian kernel
+    kernel_radius = int(4 * gaussian_sigma + 0.5)  # ~4-sigma truncation
+    kernel_size = 2 * kernel_radius + 1
+    x = torch.arange(kernel_size, dtype=interp.dtype, device=interp.device) - kernel_radius
+    kernel = torch.exp(-0.5 * (x / gaussian_sigma) ** 2)
+    kernel = kernel / kernel.sum()  # [K]
+
+    # Step 3: apply per-axis 1-D convolution with reflect padding
+    # interp: [S, 3]  ->  [1, 3, S] so conv1d groups=3 treats each axis independently
+    signal = interp.T.unsqueeze(0)  # [1, 3, S]
+    padded = F.pad(signal, (kernel_radius, kernel_radius), mode='reflect')  # [1, 3, S+pad]
+    kernel_4d = kernel.view(1, 1, -1).expand(3, 1, -1).contiguous()  # [3, 1, K]
+    smoothed_out = F.conv1d(padded, kernel_4d, groups=3)  # [1, 3, S]
+    smoothed_out = smoothed_out.squeeze(0).T  # [S, 3]
+
+    return smoothed_out
+
+def post_process_results(results, smoothing_mode=2):
     extrinsics = results['extrinsics'] # [S, 4, 4]
     pred_intrinsics = results['pred_intrinsics'] # [S, 3, 3]
 
@@ -95,6 +221,16 @@ def post_process_results(results):
     pred_trans_cam = results['pred_trans_cam'] # [S, 3]
     pred_trans_world = results['pred_trans_world'] # [S, 3]
     pred_pose_world_aa = results['pred_pose_world_aa']  # [S, 165]
+
+    # smoothing_mode=0: no smoothing
+    # smoothing_mode=1: outlier-only interpolation (preserves valid frames exactly)
+    # smoothing_mode=2: outlier interpolation + full-sequence Gaussian smoothing
+    if smoothing_mode == 1:
+        pred_trans_cam = smooth_translation_outliers(pred_trans_cam)
+        pred_trans_world = smooth_translation_outliers(pred_trans_world)
+    elif smoothing_mode == 2:
+        pred_trans_cam = smooth_translation_gaussian(pred_trans_cam)
+        pred_trans_world = smooth_translation_gaussian(pred_trans_world)
 
     # outputs = []
     # outputs["pred_smpl_params_incam"] = {
@@ -182,7 +318,7 @@ def inference_sequence(model, batch, target_size=518, device="cuda", chunk_size=
     paste_to_square(data_dict, target_size=target_size)  # Paste to square and update data_dict
     # Run inference
     results = run_inference(model, data_dict, device, chunk_size, use_gt_intri=use_gt_intri, fix_cam=fix_cam)
-    results_processed = post_process_results(results)
+    results_processed = post_process_results(results, smoothing_mode=2)
     return results_processed
     
 
@@ -190,9 +326,9 @@ def main():
     parser = argparse.ArgumentParser(description="Video Inference Script")
     parser.add_argument("--video_path", type=str, required=True,
                         help="Path to the input video file or directory containing images")
-    parser.add_argument("--fps", type=float, default=6.0,
-                        help="Target FPS for frame extraction (default: 6.0)")
-    parser.add_argument("--original_fps", type=float, default=6.0,
+    parser.add_argument("--fps", type=float, default=30.0,
+                        help="Target FPS for frame extraction (default: 30.0)")
+    parser.add_argument("--original_fps", type=float, default=30.0,
                         help="Original FPS of the image sequence (default: 30.0, used only for directory input)")
     parser.add_argument("--target_size", type=int, default=518,
                         help="Target size for frame processing (default: 518)")
@@ -350,7 +486,8 @@ if __name__ == "__main__":
 # python inference/inference.py --video_path test_imgs/example_video.mp4 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_17_only_smplx_decoder_fintune_full_smplx_loss_loss_2d_joints_with_gt_camera/ckpts/checkpoint_250.pt
 
 # python inference/inference.py --video_path test_imgs/downtown_arguing_00 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_31_train_vggt_backbone_scannet_tartanair_weighted/ckpts/checkpoint_14.pt --cfg training/config/default_vggt_pretrain_densepose_with_scannet.yaml
-# python inference/inference.py --video_path test_imgs/downtown_crossStreets_00 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_mask_vggt_feature/ckpts/checkpoint_60.pt --cfg training/config/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_mask_vggt_feature.yaml
+# python inference/inference.py --video_path test_imgs/test_set3 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo/ckpts/checkpoint_45.pt --cfg training/config/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo.yaml
+# python inference/inference.py --video_path test_imgs/test_set3 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo_mask_vggt_feature/ckpts/checkpoint_45.pt --cfg training/config/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo_mask_vggt_feature.yaml
 
 # python inference/inference.py --video_path test_imgs/downtown_crossStreets_00 --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_29_train_smplx_decoder/ckpts/checkpoint_15.pt --cfg training/config/default_smplx_decoder.yaml
 

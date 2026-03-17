@@ -30,6 +30,17 @@ torchrun --nproc_per_node=4 --master_port 29501 launch.py --config exp_41_smplx_
 3. smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_mask_vggt_feature
 torchrun --nproc_per_node=5 launch.py --config exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_mask_vggt_feature.yaml
 
+4. find problem, image attention for scale token is too large
+exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo.yaml
+torchrun --nproc_per_node=4 launch.py --config exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo.yaml
+
+5. use feature mask
+exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo_mask_vggt_feature.yaml
+torchrun --nproc_per_node=4 launch.py --config exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo_mask_vggt_feature.yaml
+
+5. use feature mask, but use vggt as backbone
+exp_41_smplx_decoder_finetune_under_vggt_cross_attn_only_geo.yaml
+torchrun --nproc_per_node=4 launch.py --config exp_41_smplx_decoder_finetune_under_vggt_cross_attn_only_geo.yaml
 
 ablation (where to apply mask)
 

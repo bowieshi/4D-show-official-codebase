@@ -79,10 +79,76 @@ def _compute_metrics_avg(metric_aggregator):
     return metrics_avg
 
 
-def _save_eval_results(dataset_name, metric):
+def _eval_results_dir():
     eval_root = os.path.dirname(os.path.abspath(__file__))
     output_dir = os.path.join(eval_root, "eval_results")
     os.makedirs(output_dir, exist_ok=True)
+    return output_dir
+
+
+def _progress_path(dataset_name):
+    return os.path.join(_eval_results_dir(), f"{dataset_name}_progress.json")
+
+
+def _serialize_metric_aggregator(metric_aggregator):
+    serialized = {}
+    for key, seq_dict in metric_aggregator.items():
+        serialized[key] = {vid: np.asarray(val).tolist() for vid, val in seq_dict.items()}
+    return serialized
+
+
+def _deserialize_metric_aggregator(serialized):
+    deserialized = {}
+    for key, seq_dict in serialized.items():
+        deserialized[key] = {vid: np.asarray(val) for vid, val in seq_dict.items()}
+    return deserialized
+
+
+def _save_progress(dataset_name, metric_aggregator):
+    payload = {
+        "dataset": dataset_name,
+        "updated_at": datetime.now().isoformat(timespec="seconds"),
+        "metrics_per_seq": _serialize_metric_aggregator(metric_aggregator),
+    }
+    completed_vids = set()
+    for seq_dict in metric_aggregator.values():
+        completed_vids.update(seq_dict.keys())
+    payload["completed_vids"] = sorted(completed_vids)
+
+    file_path = _progress_path(dataset_name)
+    with open(file_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+    print(f"Saved evaluation progress to: {file_path}")
+
+
+def _load_progress(dataset_name):
+    file_path = _progress_path(dataset_name)
+    if not os.path.exists(file_path):
+        return {}, set()
+
+    with open(file_path, "r", encoding="utf-8") as f:
+        payload = json.load(f)
+
+    if payload.get("dataset") != dataset_name:
+        return {}, set()
+
+    metrics_per_seq = payload.get("metrics_per_seq", {})
+    completed_vids = set(payload.get("completed_vids", []))
+    if not completed_vids:
+        for seq_dict in metrics_per_seq.values():
+            completed_vids.update(seq_dict.keys())
+
+    return _deserialize_metric_aggregator(metrics_per_seq), completed_vids
+
+
+def _apply_loaded_metrics(metric_aggregator, loaded_metrics):
+    for key in metric_aggregator.keys():
+        if key in loaded_metrics:
+            metric_aggregator[key].update(loaded_metrics[key])
+
+
+def _save_eval_results(dataset_name, metric):
+    output_dir = _eval_results_dir()
 
     metrics_avg = _compute_metrics_avg(metric.metric_aggregator)
     payload = {
@@ -237,10 +303,14 @@ def preprocess_bbx_RICH(batch):
     return batch
 
 if __name__ == "__main__":
-    eval_dataset = "emdb1"  # or "emdb"
-    model_cfg_path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/default_smplx_decoder.yaml"
+    eval_dataset = "emdb2"  # or "emdb"
+    # model_cfg_path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/default_smplx_decoder.yaml"
+    # model_cfg_path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo_mask_vggt_feature.yaml"
+    model_cfg_path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo.yaml"
     model_cfg = OmegaConf.load(model_cfg_path)
-    path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_29_train_smplx_decoder/ckpts/checkpoint_30.pt"
+    # path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_29_train_smplx_decoder/ckpts/checkpoint_30.pt"
+    # path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo_mask_vggt_feature/ckpts/checkpoint_60.pt"
+    path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo/ckpts/checkpoint_45.pt"
     model = load_model(path, model_cfg.model.cfg)
     pl_model = VGGTLightningWrapper(model)
     
@@ -251,13 +321,24 @@ if __name__ == "__main__":
         smpl = {"male": make_smplx("smpl", gender="male"), "female": make_smplx("smpl", gender="female")}
         J_regressor = torch.load("hmr4d/utils/body_model/smpl_3dpw14_J_regressor_sparse.pt").to_dense()
         J_regressor24 = torch.load("hmr4d/utils/body_model/smpl_neutral_J_regressor.pt")
+        loaded_metrics, done_vids = _load_progress("3dpw")
+        _apply_loaded_metrics(metric.metric_aggregator, loaded_metrics)
+        if done_vids:
+            print(f"Resuming 3dpw evaluation. Already completed: {len(done_vids)} sequences.")
 
         for idx, batch in enumerate(dataset):
+            vid = batch["meta"]["vid"]
+            if vid in done_vids:
+                print(f"Skipping already-evaluated sequence: {vid}")
+                continue
             batch = preprocess_bbx_3dpw(batch)
             pred = pl_model.predict(batch)
             # dict_keys(['smpl_params_global', 'smpl_params_incam', 'K_fullimg', 'extrinsics', 'net_outputs'])
             batch["B"] = 1
             metric.on_predict_batch_end(None, None, pred["net_outputs"], batch, idx)
+            done_vids.add(vid)
+            _save_progress("3dpw", metric.metric_aggregator)
+            _save_eval_results("3dpw", metric)
 
         _save_eval_results("3dpw", metric)
         metric.on_predict_epoch_end()
@@ -272,12 +353,23 @@ if __name__ == "__main__":
         smplx2smpl = torch.load("hmr4d/utils/body_model/smplx2smpl_sparse.pt")
         faces_smpl = smpl["male"].faces
         faces_smplx = smplx.faces
+        loaded_metrics, done_vids = _load_progress(eval_dataset)
+        _apply_loaded_metrics(metric.metric_aggregator, loaded_metrics)
+        if done_vids:
+            print(f"Resuming {eval_dataset} evaluation. Already completed: {len(done_vids)} sequences.")
 
         for idx, batch in enumerate(dataset):
+            vid = batch["meta"]["vid"]
+            if vid in done_vids:
+                print(f"Skipping already-evaluated sequence: {vid}")
+                continue
             batch = preprocess_bbx_emdb(batch)
             pred = pl_model.predict(batch)
             batch["B"] = 1
             metric.on_predict_batch_end(None, None, pred["net_outputs"], batch, idx)
+            done_vids.add(vid)
+            _save_progress(eval_dataset, metric.metric_aggregator)
+            _save_eval_results(eval_dataset, metric)
 
         _save_eval_results(eval_dataset, metric)
         metric.on_predict_epoch_end()
@@ -296,12 +388,23 @@ if __name__ == "__main__":
         smplx2smpl = torch.load("hmr4d/utils/body_model/smplx2smpl_sparse.pt")
         faces_smpl = make_smplx("smpl").faces
         faces_smplx = smplx_model["neutral"].faces
+        loaded_metrics, done_vids = _load_progress("rich")
+        _apply_loaded_metrics(metric.metric_aggregator, loaded_metrics)
+        if done_vids:
+            print(f"Resuming rich evaluation. Already completed: {len(done_vids)} sequences.")
 
         for idx, batch in enumerate(dataset):
+            vid = batch["meta"]["vid"]
+            if vid in done_vids:
+                print(f"Skipping already-evaluated sequence: {vid}")
+                continue
             batch = preprocess_bbx_RICH(batch)
             pred = pl_model.predict(batch)
             batch["B"] = 1
             metric.on_predict_batch_end(None, None, pred["net_outputs"], batch, idx)
+            done_vids.add(vid)
+            _save_progress("rich", metric.metric_aggregator)
+            _save_eval_results("rich", metric)
 
         _save_eval_results("rich", metric)
         metric.on_predict_epoch_end()

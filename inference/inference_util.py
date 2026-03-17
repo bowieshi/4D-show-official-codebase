@@ -1068,16 +1068,107 @@ def process_video(video_path, fps, human_idx, target_size=518, bbox_scale=1.0, s
     }
 
 
-def run_inference(vdpm_model, data_dict, device, chunk_size=30, use_gt_intri=False, fix_cam=False):
-    """Run inference on the loaded scene data - processed for single human"""
+def run_inference(vdpm_model, data_dict, device, chunk_size=30, chunk_overlap=10, use_gt_intri=False, fix_cam=False):
+    """Run inference on the loaded scene data with overlap-aligned chunking for single human."""
+
+    def _get_tail_tensor(tensor_chunks, tail_length):
+        if tail_length <= 0:
+            raise ValueError("tail_length must be > 0")
+        remaining = tail_length
+        tail_parts = []
+        for chunk in reversed(tensor_chunks):
+            if remaining <= 0:
+                break
+            take = min(chunk.shape[0], remaining)
+            tail_parts.append(chunk[-take:])
+            remaining -= take
+        if remaining > 0:
+            raise ValueError(
+                f"Cannot collect {tail_length} tail frames from available chunks")
+        return torch.cat(list(reversed(tail_parts)), dim=0)
+
+    def _average_se3(transforms):
+        transforms = transforms.float()
+
+        if transforms.shape[0] == 1:
+            return transforms[0]
+
+        rotations = transforms[:, :3, :3]
+        translations = transforms[:, :3, 3]
+
+        mean_rotation = rotations.mean(dim=0)
+        u, _, vh = torch.linalg.svd(mean_rotation)
+        rotation = u @ vh
+        if torch.det(rotation) < 0:
+            u[:, -1] *= -1
+            rotation = u @ vh
+
+        translation = translations.mean(dim=0)
+
+        averaged = torch.eye(4, dtype=transforms.dtype, device=transforms.device)
+        averaged[:3, :3] = rotation
+        averaged[:3, 3] = translation
+        return averaged
+
+    def _align_chunk_extrinsics_with_overlap(current_chunk_extrinsics, reference_overlap_extrinsics):
+        current_chunk_extrinsics = current_chunk_extrinsics.float()
+        reference_overlap_extrinsics = reference_overlap_extrinsics.float()
+
+        overlap_len = min(current_chunk_extrinsics.shape[0],
+                          reference_overlap_extrinsics.shape[0])
+        if overlap_len <= 0:
+            identity = torch.eye(
+                4, dtype=current_chunk_extrinsics.dtype, device=current_chunk_extrinsics.device)
+            return current_chunk_extrinsics, identity
+
+        current_overlap_w2c = current_chunk_extrinsics[:overlap_len]
+        reference_overlap_w2c = reference_overlap_extrinsics[-overlap_len:]
+
+        # If E_ref = E_cur @ A^{-1}, then A = inv(E_ref) @ E_cur.
+        reference_overlap_c2w = torch.linalg.inv(reference_overlap_w2c)
+        global_from_local_candidates = torch.matmul(
+            reference_overlap_c2w, current_overlap_w2c)
+        global_from_local = _average_se3(global_from_local_candidates)
+
+        local_from_global = torch.linalg.inv(global_from_local)
+        aligned_chunk_extrinsics = torch.matmul(
+            current_chunk_extrinsics, local_from_global)
+        return aligned_chunk_extrinsics, global_from_local
+
+    def _transform_point_map_with_se3(point_map, global_from_local):
+        """Transform point_map from local chunk world frame to global world frame."""
+        point_map = point_map.float()
+        global_from_local = global_from_local.float()
+        rotation = global_from_local[:3, :3]   # [3, 3]
+        translation = global_from_local[:3, 3]  # [3]
+        # point_map shape: [T, H, W, 3], row-vector convention
+        return torch.matmul(point_map, rotation.T) + translation.view(1, 1, 1, 3)
+
     seq_name = data_dict['seq_name']
     rgbs = data_dict['images'].to(device)
+    valid_image_mask_full = data_dict.get('valid_image_mask', None)
+    if valid_image_mask_full is not None:
+        valid_image_mask_full = valid_image_mask_full.bool()
 
     total_frames = rgbs.shape[0]
     human_idx = 0
 
-    # Initialize lists to store chunk results
-    chunk_results = {
+    if chunk_size <= 0:
+        raise ValueError(f"chunk_size must be > 0, got {chunk_size}")
+
+    if chunk_overlap < 0:
+        raise ValueError(f"chunk_overlap must be >= 0, got {chunk_overlap}")
+
+    if chunk_overlap >= chunk_size:
+        logger.warning(f"chunk_overlap ({chunk_overlap}) >= chunk_size ({chunk_size}); clamping overlap to {chunk_size - 1}")
+        chunk_overlap = chunk_size - 1
+
+    stride = chunk_size - chunk_overlap
+    if stride <= 0:
+        raise ValueError(f"Invalid stride computed from chunk_size={chunk_size} and chunk_overlap={chunk_overlap}")
+
+    # Initialize lists to store globally aligned, de-duplicated chunk results
+    merged_results = {
         'point_map': [],
         'extrinsics': [],
         'pred_intrinsics': [],
@@ -1087,14 +1178,19 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30, use_gt_intri=Fal
         'pred_betas': [],
     }
 
-    # Process frames in chunks
-    num_chunks = (total_frames + chunk_size - 1) // chunk_size  # Ceiling division
-    for chunk_idx in range(num_chunks):
-        start_idx = chunk_idx * chunk_size
+    # Process frames in overlapping chunks
+    chunk_starts = list(range(0, total_frames, stride))
+    num_chunks = len(chunk_starts)
+    prev_chunk_end = 0
+
+    for chunk_idx, start_idx in enumerate(chunk_starts):
         end_idx = min(start_idx + chunk_size, total_frames)
 
         # Extract chunk data
         rgbs_chunk = rgbs[start_idx:end_idx]  # [chunk_frames, 3, H, W]
+        valid_image_mask_chunk = None
+        if valid_image_mask_full is not None:
+            valid_image_mask_chunk = valid_image_mask_full[start_idx:end_idx]
         # [chunk_frames, 3, 256, 256]
         human_masks_chunk = data_dict['human_masks'][human_idx, start_idx:end_idx]  # [chunk_frames, H, W]
 
@@ -1135,21 +1231,58 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30, use_gt_intri=Fal
             bottom_row = torch.tensor([0, 0, 0, 1], device=extrinsics.device).view(1, 1, 1, 4).expand(1, extrinsics.shape[1], 1, 4)  # [1, chunk_frames, 1, 4]
             extrinsics = torch.cat([extrinsics, bottom_row], dim=2)  #
 
-            # Store chunk predictions (remove batch dimension and move to CPU)
-            # chunk_results['depth_map'].append(predictions["depth"].squeeze(0).cpu())  # [chunk_frames, H, W, 1]
-            chunk_results['point_map'].append(pointmaps_variant.squeeze(0).cpu())  # [chunk_frames, H, W, 3]
-            chunk_results['extrinsics'].append(extrinsics.squeeze(0).cpu())  # [chunk_frames, 4, 4]
-            chunk_results['pred_intrinsics'].append(intrinsics.squeeze(0).cpu())  # [chunk_frames, 3, 3]
-            chunk_results['point_map_conf'].append(pointmaps_variant_conf.squeeze(0).cpu())  # [chunk_frames, H, W, 1]
-            chunk_results['pred_pose_aa'].append(pose_aa.cpu())  # [chunk_frames, 165]
-            chunk_results['pred_trans_cam'].append(trans_cam.cpu())  # [chunk_frames, 3]
-            chunk_results['pred_betas'].append(betas.cpu())  # [chunk_frames, 10]
+            chunk_result = {
+                'point_map': pointmaps_variant.squeeze(0).cpu(),
+                'extrinsics': extrinsics.squeeze(0).float().cpu(),
+                'pred_intrinsics': intrinsics.squeeze(0).float().cpu(),
+                'point_map_conf': pointmaps_variant_conf.squeeze(0).cpu(),
+                'pred_pose_aa': pose_aa.float().cpu(),
+                'pred_trans_cam': trans_cam.float().cpu(),
+                'pred_betas': betas.float().cpu(),
+            }
 
-    # Concatenate all chunk results
+            # Remove padded square-canvas region from geometry/confidence.
+            if valid_image_mask_chunk is not None:
+                valid_mask_3d = valid_image_mask_chunk.bool()  # [T, H, W]
+                valid_mask_4d = valid_mask_3d.unsqueeze(-1)  # [T, H, W, 1]
+                chunk_result['point_map'] = chunk_result['point_map'].float()
+                chunk_result['point_map_conf'] = chunk_result['point_map_conf'].float()
+                chunk_result['point_map'][~valid_mask_4d.expand_as(chunk_result['point_map'])] = 0.0
+                if chunk_result['point_map_conf'].dim() == 4:
+                    conf_mask = valid_mask_4d.expand_as(chunk_result['point_map_conf'])
+                elif chunk_result['point_map_conf'].dim() == 3:
+                    conf_mask = valid_mask_3d
+                else:
+                    raise ValueError(
+                        f"Unexpected point_map_conf shape: {chunk_result['point_map_conf'].shape}")
+                chunk_result['point_map_conf'][~conf_mask] = 0.0
+
+            overlap_len = max(0, prev_chunk_end - start_idx)
+
+            global_from_local = torch.eye(4, dtype=torch.float32)
+
+            if chunk_idx > 0 and overlap_len > 0:
+                reference_overlap_extrinsics = _get_tail_tensor(merged_results['extrinsics'], overlap_len)
+                aligned_extrinsics, global_from_local = _align_chunk_extrinsics_with_overlap(chunk_result['extrinsics'], reference_overlap_extrinsics)
+                chunk_result['extrinsics'] = aligned_extrinsics
+
+            # Align point_map to the same global world frame as chunk extrinsics.
+            chunk_result['point_map'] = _transform_point_map_with_se3(
+                chunk_result['point_map'], global_from_local)
+
+            # Drop overlap frames from the current chunk to avoid duplicates.
+            keep_start = overlap_len if chunk_idx > 0 else 0
+
+            for key in merged_results:
+                if keep_start < chunk_result[key].shape[0]:
+                    merged_results[key].append(chunk_result[key][keep_start:])
+
+        prev_chunk_end = end_idx
+
+    # Concatenate globally aligned and de-duplicated chunk results
     human_result = {}
-    for key in chunk_results:
-        # Concatenate along frame dimension
-        human_result[key] = torch.cat(chunk_results[key], dim=0)
+    for key in merged_results:
+        human_result[key] = torch.cat(merged_results[key], dim=0)
     human_result['depth_conf'] = human_result['point_map_conf']
     # Transform pred_trans_cam from camera coordinates to world coordinates
     # Create SMPL dict for transformation
@@ -1176,6 +1309,8 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30, use_gt_intri=Fal
     main_result['selected_views'] = torch.arange(total_frames)  # Assuming all frames are selected
     # Add original RGB images for point cloud coloring
     main_result['rgb_images'] = data_dict['images'].cpu()
+    if valid_image_mask_full is not None:
+        main_result['valid_image_mask'] = valid_image_mask_full.cpu()
     # Add human segmentation masks for point cloud separation
     main_result['human_masks'] = data_dict['human_masks']
     return main_result

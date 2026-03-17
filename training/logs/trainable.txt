@@ -26,6 +26,14 @@ smpl_decoder.transformer.layers.0.cross_attn_token_to_image.v_proj.weight (512, 
 smpl_decoder.transformer.layers.0.cross_attn_token_to_image.v_proj.bias (512,)               512
 smpl_decoder.transformer.layers.0.cross_attn_token_to_image.out_proj.weight (1024, 512)          524288
 smpl_decoder.transformer.layers.0.cross_attn_token_to_image.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers.0.cross_attn_scale_token_to_geometry.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.0.cross_attn_scale_token_to_geometry.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers.0.cross_attn_scale_token_to_geometry.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.0.cross_attn_scale_token_to_geometry.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers.0.cross_attn_scale_token_to_geometry.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.0.cross_attn_scale_token_to_geometry.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers.0.cross_attn_scale_token_to_geometry.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers.0.cross_attn_scale_token_to_geometry.out_proj.bias (1024,)              1024
 smpl_decoder.transformer.layers.0.norm3.weight               (1024,)              1024
 smpl_decoder.transformer.layers.0.norm3.bias                 (1024,)              1024
 smpl_decoder.transformer.layers.0.mlp.lin1.weight            (1024, 1024)         1048576
@@ -72,6 +80,14 @@ smpl_decoder.transformer.layers.1.cross_attn_token_to_image.v_proj.weight (512, 
 smpl_decoder.transformer.layers.1.cross_attn_token_to_image.v_proj.bias (512,)               512
 smpl_decoder.transformer.layers.1.cross_attn_token_to_image.out_proj.weight (1024, 512)          524288
 smpl_decoder.transformer.layers.1.cross_attn_token_to_image.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers.1.cross_attn_scale_token_to_geometry.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.1.cross_attn_scale_token_to_geometry.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers.1.cross_attn_scale_token_to_geometry.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.1.cross_attn_scale_token_to_geometry.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers.1.cross_attn_scale_token_to_geometry.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.1.cross_attn_scale_token_to_geometry.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers.1.cross_attn_scale_token_to_geometry.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers.1.cross_attn_scale_token_to_geometry.out_proj.bias (1024,)              1024
 smpl_decoder.transformer.layers.1.norm3.weight               (1024,)              1024
 smpl_decoder.transformer.layers.1.norm3.bias                 (1024,)              1024
 smpl_decoder.transformer.layers.1.mlp.lin1.weight            (1024, 1024)         1048576
@@ -118,6 +134,14 @@ smpl_decoder.transformer.layers.2.cross_attn_token_to_image.v_proj.weight (512, 
 smpl_decoder.transformer.layers.2.cross_attn_token_to_image.v_proj.bias (512,)               512
 smpl_decoder.transformer.layers.2.cross_attn_token_to_image.out_proj.weight (1024, 512)          524288
 smpl_decoder.transformer.layers.2.cross_attn_token_to_image.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers.2.cross_attn_scale_token_to_geometry.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.2.cross_attn_scale_token_to_geometry.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers.2.cross_attn_scale_token_to_geometry.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.2.cross_attn_scale_token_to_geometry.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers.2.cross_attn_scale_token_to_geometry.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.2.cross_attn_scale_token_to_geometry.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers.2.cross_attn_scale_token_to_geometry.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers.2.cross_attn_scale_token_to_geometry.out_proj.bias (1024,)              1024
 smpl_decoder.transformer.layers.2.norm3.weight               (1024,)              1024
 smpl_decoder.transformer.layers.2.norm3.bias                 (1024,)              1024
 smpl_decoder.transformer.layers.2.mlp.lin1.weight            (1024, 1024)         1048576
@@ -164,6 +188,14 @@ smpl_decoder.transformer.layers.3.cross_attn_token_to_image.v_proj.weight (512, 
 smpl_decoder.transformer.layers.3.cross_attn_token_to_image.v_proj.bias (512,)               512
 smpl_decoder.transformer.layers.3.cross_attn_token_to_image.out_proj.weight (1024, 512)          524288
 smpl_decoder.transformer.layers.3.cross_attn_token_to_image.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.layers.3.cross_attn_scale_token_to_geometry.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.3.cross_attn_scale_token_to_geometry.q_proj.bias (512,)               512
+smpl_decoder.transformer.layers.3.cross_attn_scale_token_to_geometry.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.3.cross_attn_scale_token_to_geometry.k_proj.bias (512,)               512
+smpl_decoder.transformer.layers.3.cross_attn_scale_token_to_geometry.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.layers.3.cross_attn_scale_token_to_geometry.v_proj.bias (512,)               512
+smpl_decoder.transformer.layers.3.cross_attn_scale_token_to_geometry.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.layers.3.cross_attn_scale_token_to_geometry.out_proj.bias (1024,)              1024
 smpl_decoder.transformer.layers.3.norm3.weight               (1024,)              1024
 smpl_decoder.transformer.layers.3.norm3.bias                 (1024,)              1024
 smpl_decoder.transformer.layers.3.mlp.lin1.weight            (1024, 1024)         1048576
@@ -190,6 +222,14 @@ smpl_decoder.transformer.final_attn_token_to_image.v_proj.weight (512, 1024)    
 smpl_decoder.transformer.final_attn_token_to_image.v_proj.bias (512,)               512
 smpl_decoder.transformer.final_attn_token_to_image.out_proj.weight (1024, 512)          524288
 smpl_decoder.transformer.final_attn_token_to_image.out_proj.bias (1024,)              1024
+smpl_decoder.transformer.final_attn_scale_token_to_geometry.q_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.final_attn_scale_token_to_geometry.q_proj.bias (512,)               512
+smpl_decoder.transformer.final_attn_scale_token_to_geometry.k_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.final_attn_scale_token_to_geometry.k_proj.bias (512,)               512
+smpl_decoder.transformer.final_attn_scale_token_to_geometry.v_proj.weight (512, 1024)          524288
+smpl_decoder.transformer.final_attn_scale_token_to_geometry.v_proj.bias (512,)               512
+smpl_decoder.transformer.final_attn_scale_token_to_geometry.out_proj.weight (1024, 512)          524288
+smpl_decoder.transformer.final_attn_scale_token_to_geometry.out_proj.bias (1024,)              1024
 smpl_decoder.transformer.norm_final_attn.weight              (1024,)              1024
 smpl_decoder.transformer.norm_final_attn.bias                (1024,)              1024
 smpl_decoder.smpl_token.weight                               (2, 1024)            2048

@@ -12,6 +12,9 @@ training/data/dataset_cache/
 training/test_output/
 input/
 output_attn/
+eval_results/
+eval_results_30/
+output_attn_no_mask/
 
 output_preds
 training/*.pth

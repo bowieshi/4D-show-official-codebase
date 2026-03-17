@@ -11,6 +11,9 @@ from hmr4d.utils.eval.eval_utils import (
     compute_camcoord_metrics,
     compute_global_metrics,
     compute_camcoord_perjoint_metrics,
+    first_align_joints,
+    global_align_joints,
+    align_pcl,
     rearrange_by_mask,
     as_np_array,
 )
@@ -71,6 +74,74 @@ class EMDBMetricMocap(pl.Callback):
 
         # Only validation record the metrics with logger
         self.on_test_epoch_end = self.on_validation_epoch_end = self.on_predict_epoch_end
+
+    def _save_emdb2_root_traj_debug_plot(self, vid, pred_j3d_glob, target_j3d_glob, mask=None):
+        """Save a 2D (XZ plane) root-trajectory debug plot for EMDB2 global metrics."""
+        try:
+            import matplotlib
+
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as plt
+        except Exception as e:
+            Log.warning(f"Skip EMDB2 root trajectory plot for {vid}: matplotlib unavailable ({e}).")
+            return
+
+        pred_j3d_glob = pred_j3d_glob.detach().cpu()
+        target_j3d_glob = target_j3d_glob.detach().cpu()
+        if mask is not None:
+            mask = mask.detach().cpu().bool()
+            pred_j3d_glob = pred_j3d_glob[mask].clone()
+            target_j3d_glob = target_j3d_glob[mask].clone()
+
+        if pred_j3d_glob.numel() == 0 or target_j3d_glob.numel() == 0:
+            Log.warning(f"Skip EMDB2 root trajectory plot for {vid}: empty trajectory.")
+            return
+
+        pred_first_aligned = first_align_joints(target_j3d_glob, pred_j3d_glob)
+        pred_global_aligned = global_align_joints(target_j3d_glob, pred_j3d_glob)
+
+        target_root = target_j3d_glob[:, 0]
+        pred_root = pred_j3d_glob[:, 0]
+        _, rte_rot, rte_trans = align_pcl(target_root[None, :], pred_root[None, :], fixed_scale=True)
+        pred_root_rte_aligned = (
+            torch.einsum("tij,tnj->tni", rte_rot, pred_root[None, :]) + rte_trans[:, None]
+        )[0]
+
+        target_xz = target_root[:, [0, 2]].numpy()
+        pred_raw_xz = pred_root[:, [0, 2]].numpy()
+        pred_first_xz = pred_first_aligned[:, 0, [0, 2]].numpy()
+        pred_global_xz = pred_global_aligned[:, 0, [0, 2]].numpy()
+        pred_rte_xz = pred_root_rte_aligned[:, [0, 2]].numpy()
+
+        fig, axes = plt.subplots(2, 2, figsize=(12, 10), constrained_layout=True)
+        panels = [
+            ("Raw trajectory", pred_raw_xz),
+            ("First-2-frame aligned (WA2)", pred_first_xz),
+            ("Global aligned (WAA)", pred_global_xz),
+            ("RTE alignment (fixed-scale)", pred_rte_xz),
+        ]
+
+        for ax, (title, pred_xz) in zip(axes.reshape(-1), panels):
+            ax.plot(target_xz[:, 0], target_xz[:, 1], color="tab:green", linewidth=2.0, label="GT root")
+            ax.plot(pred_xz[:, 0], pred_xz[:, 1], color="tab:blue", linewidth=1.8, label="Pred root")
+            ax.scatter(target_xz[0, 0], target_xz[0, 1], color="tab:green", s=18)
+            ax.scatter(pred_xz[0, 0], pred_xz[0, 1], color="tab:blue", s=18)
+            ax.set_title(title)
+            ax.set_xlabel("X (m)")
+            ax.set_ylabel("Z (m)")
+            ax.grid(True, alpha=0.25)
+            ax.axis("equal")
+
+        axes[0, 0].legend(loc="best")
+        fig.suptitle(f"EMDB2 root trajectory debug: {vid}")
+
+        out_dir = Path("eval_results")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        safe_vid = str(vid).replace("/", "_").replace("\\", "_").replace(" ", "_")
+        out_path = out_dir / f"{safe_vid}_root_traj_debug.png"
+        fig.savefig(out_path, dpi=180)
+        plt.close(fig)
+        Log.info(f"Saved EMDB2 root trajectory debug plot: {out_path}")
 
     # ================== Batch-based Computation  ================== #
     def on_predict_batch_end(self, trainer, pl_module, outputs, batch, batch_idx, dataloader_idx=0):
@@ -138,6 +209,12 @@ class EMDBMetricMocap(pl.Callback):
                 "target_verts_glob": target_w_verts,
             }
             global_metrics = compute_global_metrics(batch_eval, mask=mask)
+            self._save_emdb2_root_traj_debug_plot(
+                vid=vid,
+                pred_j3d_glob=pred_ay_j3d,
+                target_j3d_glob=target_w_j3d,
+                mask=mask,
+            )
             for k in global_metrics:
                 self.metric_aggregator[k][vid] = as_np_array(global_metrics[k])
                 print("[Seq Metric] ", k, global_metrics[k].mean().item(), " for ", vid)
@@ -268,9 +345,9 @@ class EMDBMetricMocap(pl.Callback):
             pass
 
     # ================== Epoch Summary  ================== #
-    def on_predict_epoch_end(self, trainer, pl_module):
+    def on_predict_epoch_end(self):
         """Without logger"""
-        local_rank, world_size = trainer.local_rank, trainer.world_size
+        local_rank, world_size = 0, 1
         if "mpjpe" in self.metric_aggregator:
             monitor_metric = "mpjpe"
         else:
@@ -293,7 +370,8 @@ class EMDBMetricMocap(pl.Callback):
         mm_per_seq = {k: v.mean() for k, v in self.metric_aggregator[monitor_metric].items()}
         if len(mm_per_seq) > 0:
             sorted_mm_per_seq = sorted(mm_per_seq.items(), key=lambda x: x[1], reverse=True)
-            n_worst = 5 if trainer.state.stage == "validate" else len(sorted_mm_per_seq)
+            n_worst = len(sorted_mm_per_seq)
+            # n_worst = 5 if trainer.state.stage == "validate" else len(sorted_mm_per_seq)
             if local_rank == 0:
                 Log.info(
                     f"monitored metric {monitor_metric} per sequence\n"
@@ -311,10 +389,10 @@ class EMDBMetricMocap(pl.Callback):
             )
 
         # save to logger if available
-        if pl_module.logger is not None:
-            cur_epoch = pl_module.current_epoch
-            for k, v in metrics_avg.items():
-                pl_module.logger.log_metrics({f"val_metric_{self.target_dataset_id}/{k}": v}, step=cur_epoch)
+        # if pl_module.logger is not None:
+        #     cur_epoch = pl_module.current_epoch
+        #     for k, v in metrics_avg.items():
+        #         pl_module.logger.log_metrics({f"val_metric_{self.target_dataset_id}/{k}": v}, step=cur_epoch)
 
         # reset
         for k in self.metric_aggregator:
