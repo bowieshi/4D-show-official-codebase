@@ -150,23 +150,23 @@ train_seq = [
     "20241114_1_4619_hdri", 
     "20241204_1_2120_hdri", 
     
-    "20241219_5_250_chemicalplant_dollyz_zoom", 
     "20250110_1_250_chemicalplant_vcam", 
-    "20250114_4-5_250_chemicalplant_dolly_zoom", 
     "20250123_1_250_chemicalplant_vcamego", 
-    "20250218_2-3_250_middleeast_upperbody", 
-    "20250206_4-7_250_yakohama_vcamego_approach", 
     "20250211_1_250_ai1105_upperbody", 
     "20250212_1_250_yakohama_upperbody", 
-
-    "20241210_5-10_250_rome_dollyz_zoom", 
-    "20241211_5-10_250_rome_orbit_zoom", 
-    "20241212_5-10_250_rome_dolly_zoom", 
     "20241213_1_250_rome_tracking", 
     "20241217_1_250_rome_vcam", 
     "20250103_1_250_rome_vcam", 
     "20250113_1_250_rome_vcam", 
     "20250131_1_250_ai1102_vcamego", 
+
+    "20241210_5-10_250_rome_dollyz_zoom", 
+    "20241211_5-10_250_rome_orbit_zoom", 
+    "20241212_5-10_250_rome_dolly_zoom", 
+    "20241219_5_250_chemicalplant_dollyz_zoom", 
+    "20250114_4-5_250_chemicalplant_dolly_zoom", 
+    "20250206_4-7_250_yakohama_vcamego_approach", 
+    "20250218_2-3_250_middleeast_upperbody", 
     "20250219_3-4_250_middleeast_vcam_approach"
 ]
 
@@ -418,8 +418,8 @@ class BEDLAM2Dataset(BaseDataset):
                     self.scales[seq_name].append(padding_human(human_dict["scales"], self.lengths[seq_name]))
 
             
-        logging.info(f'Loaded BEDLAM dataset, num samples {len(self.sequence_list)}')
-        print(f'Loaded BEDLAM dataset, num samples {len(self.sequence_list)}')
+        logging.info(f'Loaded BEDLAM2 dataset, num samples {len(self.sequence_list)}')
+        print(f'Loaded BEDLAM2 dataset, num samples {len(self.sequence_list)}')
         self.len_train = len(self.sequence_list)
 
     def __len__(self):
@@ -589,7 +589,7 @@ class BEDLAM2Dataset(BaseDataset):
                 full_mask = np.clip(full_mask + mask_list[idx], 0, 1)
             full_mask_list.append(full_mask)
 
-        set_name = "bedlam"
+        set_name = "bedlam2"
 
         # for i in range(len(images)):
         #     os.makedirs("output/images", exist_ok=True)
@@ -685,7 +685,7 @@ if __name__ == "__main__":
     smplx_model_folder = '/vast/projects/lingjie6/egocentric-video-model/boaoshi/BEDLAM/data_processing/bedlam_data/body_models/smplx_neutral_head/models_lockedhead/smplx'
     smplx_models = create_smplx_model(smplx_model_folder)
     for batch in loader:
-        print("seq_name: ", batch['seq_name'])        
+        print("seq_name: ", batch['seq_name'])
         extrinsic = torch.stack([torch.stack([e.squeeze(0) for e in row], dim=0) for row in batch["extrinsics"]], dim=0)
         extrinsic = torch.cat([extrinsic, torch.tensor([0, 0, 0, 1]).view(1, 1, 1, 4).repeat(extrinsic.shape[0], extrinsic.shape[1], 1, 1)], dim=2)
         # append homogeneous row

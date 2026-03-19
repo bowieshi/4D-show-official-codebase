@@ -2,9 +2,9 @@ defaults:
   - default_dataset.yaml
 
 # exp_name: exp_22_vggt_phmr_896to518_w_chamfer
-exp_name: exp_35_pretrain_with_mask_encoder.yaml
+exp_name: exp_42_smplx_decoder_finetune_under_mask_pretrain_test
 img_size: 518
-num_workers: 8
+num_workers: 4
 seed_value: 42
 accum_steps: 1    # We did not use gradient accumulation in our training, while if you suffer from OOM, you can try to use it.
 patch_size: 14
@@ -27,7 +27,6 @@ data:
     max_img_per_gpu: ${max_img_per_gpu}
     shuffle: False
     common_config:
-      dataset_sample_weights: [0.5, 0.3, 0.2]
       img_nums: [5, 5]
       img_size: ${img_size}
       patch_size: ${patch_size}
@@ -67,14 +66,6 @@ data:
           split: train
           BEDLAM2_DIR: /vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2
           BEDLAM2_LABEL: /vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2_labels
-        - _target_: data.datasets.scannet.ScannetDataset
-          split: train
-          Scannet_DIR: /vast/projects/lingjie6/egocentric-video-model/panxkun/Datasets/ScanNet/scans
-          max_distance: 40
-        - _target_: data.datasets.tartanair.TarTanAirDataset
-          split: train
-          TartanAir_DIR: /vast/projects/lingjie6/egocentric-video-model/panxkun/Datasets/tartanair
-          max_distance: 40
   val:
     _target_: data.dynamic_dataloader.DynamicTorchDataset
     num_workers: ${num_workers}
@@ -197,20 +188,7 @@ logging:
 checkpoint:
   save_dir: logs/${exp_name}/ckpts
   save_freq: 5
-  # resume_checkpoint_path: null
-  # dinov2_vitg14_pretrain.pth  dinov2_vitl14_pretrain.pth  vdpm_model.pt
-  # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_07_only_variant_densepose_pretrain/ckpts/checkpoint_20.pt
-
-  # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_12_only_variant_with_smplx_no_vertices_loss_plus_2d_loss/ckpts/checkpoint_105.pt
-
-  # resume_checkpoint_path: /vast/home/b/boaoshi/.cache/torch/hub/checkpoints/vdpm_model.pt
-  # resume_checkpoint_path: /home/boaoshi/vggt/training/logs/exp006/ckpts/checkpoint_100.pt
-  # resume_checkpoint_path: /home/boaoshi/vggt/training/logs/exp002/ckpts/checkpoint_100.pt
-  # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/pretrained_model/vggt/model.pt
-  resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_31_train_vggt_backbone_scannet_tartanair_weighted/ckpts/checkpoint_18.pt
-  # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_21_vggt_phmr_896to518/ckpts/checkpoint_40.pt
-  # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_21_vggt_phmr_896to518/ckpts/checkpoint_60.pt
-  # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_19_VGGT_backbone_phmr_decoder/ckpts/checkpoint_40.pt
+  resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_42_pretrain_densepose_with_mask/ckpts/checkpoint_100.pt
   strict: False
 
 
@@ -239,7 +217,7 @@ loss:
   densepose:
     weight: 1.0
     gradient_loss_fn: "none"
-    valid_range: -1
+    valid_range: 0.98
   smplx:
     weight: 1.0
   track: null
@@ -256,13 +234,13 @@ optim:
     weight_decay: 0.05
 
   frozen_module_names:
-      # - "*aggregator*"  # example, freeze the aggregator
+      - "*aggregator*"  # example, freeze the aggregator
       - "*camera_head*"
       # - "*point_head*"
       # - "*depth_head*"
-      # - "*image_encoder*"
-      # - "*prompt_encoder*"
-      # - "*cam_encoder*"
+      - "*image_encoder*"
+      - "*prompt_encoder*"
+      - "*cam_encoder*"
 
   amp:
     enabled: True
@@ -359,14 +337,15 @@ model:
     # pretrained: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_08_only_variant_densepose_pretrain/ckpts/checkpoint_10.pt
     # pretrained: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_07_only_variant_densepose_pretrain/ckpts/checkpoint_20.pt
     decoder_depth: 4
-    stage: "finetune"
-    enable_densepose: True
-    mask_prob: 0.5
+    stage: "pretrain"
+    enable_densepose: False
     enable_vggt_mask_encoder: True
     direct_patch_mask: False
-    enable_smplx: False
+    direct_patch_mask_layer: [23, 17, 11, 4]
+    enable_smplx: True
     enable_invariant_pointmap: False
     decoder_enable_mask: False
+    densepose_pretrain_ckpt_path: "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_42_pretrain_densepose_with_mask/ckpts/checkpoint_100.pt"
 
     smplx_cfg:
       BACKBONE: 'dinov2_vitl14'

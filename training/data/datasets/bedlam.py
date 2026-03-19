@@ -22,8 +22,31 @@ import pickle
 
 from data.dataset_util import *
 from data.base_dataset import BaseDataset
+from data.datasets.bedlam2 import BEDLAM2Dataset
 sys.path.append("/home/boaoshi/vggt")
 # from hmr4d.utils.preproc import Extractor
+
+def padding_human(data, target_len):
+    """
+    Pad human data to target length with zeros.
+    """
+    data = np.array(data)
+    return data
+    cur_len = data.shape[0]
+    if cur_len >= target_len:
+        return data[:target_len]
+    else:
+        if data.ndim == 1:
+            pad_width = (0, target_len - cur_len)
+        elif data.ndim == 2:
+            pad_width = ((0, target_len - cur_len), (0, 0))
+        elif data.ndim == 3:
+            pad_width = ((0, target_len - cur_len), (0, 0), (0, 0))
+        else:
+            raise ValueError("Unsupported data dimension for padding.")
+        padded_data = np.pad(data, pad_width, mode='constant', constant_values=0)
+        return padded_data
+
 
 def axis_angle_to_rotation_matrix(axis_angle):
     """
@@ -98,41 +121,78 @@ NUM_PARAMS_SMPL = 24
 NUM_PARAMS_SMPLX = 22 # Only body
 
 openpose2coco_mapping = [0, 16, 15, 18, 17, 5, 2, 6, 3, 7, 4, 12, 9, 13, 10, 14, 11]
+# train_seq = [
+#     "20221010_3_1000_batch01hand", 
+#     "20221010_3-10_500_batch01hand_zoom_suburb_d",
+#     # "20221011_1_250_batch01hand_closeup_suburb_a", 
+#     # "20221011_1_250_batch01hand_closeup_suburb_b", 
+#     # "20221011_1_250_batch01hand_closeup_suburb_c", 
+#     # "20221011_1_250_batch01hand_closeup_suburb_d", 
+#     # "20221012_1_500_batch01hand_closeup_highSchoolGym", 
+#     "20221012_3-10_500_batch01hand_zoom_highSchoolGym", 
+#     "20221013_3-10_500_batch01hand_static_highSchoolGym", 
+#     "20221013_3_250_batch01hand_static_bigOffice", 
+#     "20221013_3_250_batch01hand_orbit_bigOffice", 
+#     "20221014_3_250_batch01hand_orbit_archVizUI3_time15", 
+#     "20221015_3_250_batch01hand_orbit_archVizUI3_time19", 
+#     "20221015_3_250_batch01hand_orbit_archVizUI3_time12", 
+#     "20221015_3_250_batch01hand_orbit_archVizUI3_time10", 
+#     "20221017_3_1000_batch01hand", 
+#     "20221018_1_250_batch01hand_zoom_suburb_b", 
+#     "20221018_3-8_250_batch01hand", 
+#     "20221018_3_250_batch01hand_orbit_archVizUI3_time15", 
+#     "20221018_3-8_250_batch01hand_pitchUp52_stadium", 
+#     "20221018_3-8_250_batch01hand_pitchDown52_stadium", 
+#     "20221019_3_250_highbmihand", 
+#     # "20221019_1_250_highbmihand_closeup_suburb_b", 
+#     "20221019_3-8_250_highbmihand_orbit_stadium", 
+#     "20221019_3-8_1000_highbmihand_static_suburb_d", 
+#     "20221020_3-8_250_highbmihand_zoom_highSchoolGym_a", 
+#     "20221022_3_250_batch01handhair_static_bigOffice", 
+#     "20221024_10_100_batch01handhair_zoom_suburb_d", 
+# ]
 train_seq = [
-    "20221010_3_1000_batch01hand", 
+    # hdri
+    # "20221010_3_1000_batch01hand", 
+    # real depth
     "20221010_3-10_500_batch01hand_zoom_suburb_d",
-    # "20221011_1_250_batch01hand_closeup_suburb_a", 
-    # "20221011_1_250_batch01hand_closeup_suburb_b", 
-    # "20221011_1_250_batch01hand_closeup_suburb_c", 
-    # "20221011_1_250_batch01hand_closeup_suburb_d", 
-    # "20221012_1_500_batch01hand_closeup_highSchoolGym", 
+    "20221011_1_250_batch01hand_closeup_suburb_a", 
+    "20221011_1_250_batch01hand_closeup_suburb_b",
+    "20221011_1_250_batch01hand_closeup_suburb_c",
+    "20221011_1_250_batch01hand_closeup_suburb_d", 
+    "20221012_1_500_batch01hand_closeup_highSchoolGym", 
     "20221012_3-10_500_batch01hand_zoom_highSchoolGym", 
-    "20221013_3-10_500_batch01hand_static_highSchoolGym", 
-    "20221013_3_250_batch01hand_static_bigOffice", 
     "20221013_3_250_batch01hand_orbit_bigOffice", 
+    "20221013_3_250_batch01hand_static_bigOffice", 
+    "20221013_3-10_500_batch01hand_static_highSchoolGym", 
     "20221014_3_250_batch01hand_orbit_archVizUI3_time15", 
-    "20221015_3_250_batch01hand_orbit_archVizUI3_time19", 
-    "20221015_3_250_batch01hand_orbit_archVizUI3_time12", 
     "20221015_3_250_batch01hand_orbit_archVizUI3_time10", 
-    "20221017_3_1000_batch01hand", 
+    "20221015_3_250_batch01hand_orbit_archVizUI3_time12", 
+    "20221015_3_250_batch01hand_orbit_archVizUI3_time19", 
     "20221018_1_250_batch01hand_zoom_suburb_b", 
-    "20221018_3-8_250_batch01hand", 
     "20221018_3_250_batch01hand_orbit_archVizUI3_time15", 
-    "20221018_3-8_250_batch01hand_pitchUp52_stadium", 
     "20221018_3-8_250_batch01hand_pitchDown52_stadium", 
-    "20221019_3_250_highbmihand", 
-    # "20221019_1_250_highbmihand_closeup_suburb_b", 
+    "20221018_3-8_250_batch01hand_pitchUp52_stadium", 
+    "20221019_1_250_highbmihand_closeup_suburb_b", 
+    "20221019_1_250_highbmihand_closeup_suburb_c", 
     "20221019_3-8_250_highbmihand_orbit_stadium", 
     "20221019_3-8_1000_highbmihand_static_suburb_d", 
     "20221020_3-8_250_highbmihand_zoom_highSchoolGym_a", 
     "20221022_3_250_batch01handhair_static_bigOffice", 
-    "20221024_10_100_batch01handhair_zoom_suburb_d", 
+    "20221024_3-10_100_batch01handhair_static_highSchoolGym", 
+    "20221024_10_100_batch01handhair_zoom_suburb_d"
 ]
 test_seq = [
     # "20221019_1_250_highbmihand_closeup_suburb_c", 
     "20221024_3-10_100_batch01handhair_static_highSchoolGym"
 ]
 
+def read_mask_image(mask_path):
+    mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
+    if mask is None:
+        raise ValueError(f"Failed to read mask from {mask_path}")
+    mask = (mask > 127).astype(np.uint8)
+    return mask
 
 def read_rgb_image(image_path):
     color_bgr = cv2.imread(image_path, cv2.IMREAD_COLOR)
@@ -141,7 +201,7 @@ def read_rgb_image(image_path):
     color_rgb = cv2.cvtColor(color_bgr, cv2.COLOR_BGR2RGB) # if RGB images are used
     return color_rgb
 
-def read_depth_image(depth_path, depth_scale):
+def read_depth_image(depth_path):
     """
     Read depth from EXR file with 'Depth' channel
     Returns: H x W depth image as numpy array
@@ -164,44 +224,30 @@ def read_depth_image(depth_path, depth_scale):
     
     return depth_map
 
-def check_human_visibility(centers, width=1280, height=720):
-    # center should be in the midlle square of image
-    centers = np.array(centers)
-    centers_x = centers[:, 1]
-    centers_y = centers[:, 0]
-    visible_mask = (0 < centers_x) & (centers_x < height) & (0 < centers_y) & (centers_y < width)
-    if width > height:
-        visible_mask = visible_mask & ((width - height) / 2 < centers_y) & (centers_y < width - (width - height) / 2)
-    else:
-        visible_mask = visible_mask & ((height - width) / 2 < centers_x) & (centers_x < height - (height - width) / 2)
-    # print("visible_mask sum: ", visible_mask.sum(), " / ", len(centers))
-    visible_mask = np.ones_like(visible_mask, dtype=bool)
-    return visible_mask
-
 class BEDLAMDataset(BaseDataset):
     def __init__(
         self,
         common_conf,
         split: str = "train",
-        BEDLAM_DIR: str = "/mnt/kostas_home/boaoshi/bedlam_decompress",
-        VIT_FEATURE_PATH: str = "/home/boaoshi/vggt/scripts/vit_feature", 
+        BEDLAM_DIR: str = None,
+        BEDLAM_LABEL: str = None,
         min_num_images: int = 20,
         len_train: int = 100000,
         len_test: int = 10000,
     ):
         """
-        Initialize the BehaveDataset.
+        Initialize the BEDLAMDataset.
 
         Args:
             common_conf: Configuration object with common settings.
             split (str): Dataset split, either 'train' or 'test'.
-            Behave_DIR (str): Directory path to CO3D data.
-            Behave_ANNOTATION_DIR (str): Directory path to CO3D annotations.
+            BEDLAM_DIR (str): Directory path to BEDLAM data.
+            BEDLAM_LABEL (str): Directory path to BEDLAM labels.
             min_num_images (int): Minimum number of images per sequence.
             len_train (int): Length of the training dataset.
             len_test (int): Length of the test dataset.
         Raises:
-            ValueError: If CO3D_DIR or CO3D_ANNOTATION_DIR is not specified.
+            ValueError: If BEDLAM_DIR or BEDLAM_LABEL is not specified.
         """
         super().__init__(common_conf=common_conf)
 
@@ -209,6 +255,8 @@ class BEDLAMDataset(BaseDataset):
         self.training = common_conf.training
         self.get_nearby = common_conf.get_nearby
         self.load_depth = common_conf.load_depth
+        self.load_mask = True
+        #  common_conf.load_mask
         self.inside_random = common_conf.inside_random
         self.allow_duplicate_img = common_conf.allow_duplicate_img
 
@@ -217,8 +265,6 @@ class BEDLAMDataset(BaseDataset):
             self.category_list = train_seq
         elif split == "test":
             self.category_list = test_seq
-
-        # self.extractor = Extractor()
 
         if BEDLAM_DIR is None:
             raise ValueError("BEDLAM_DIR must be specified.")
@@ -234,74 +280,88 @@ class BEDLAMDataset(BaseDataset):
 
         self.min_num_images = min_num_images
 
-        logging.info(f"BEDLAM is {BEDLAM_DIR}")
+        logging.info(f"BEDLAM_DIR is {BEDLAM_DIR}")
 
         self.BEDLAM_DIR = BEDLAM_DIR
-        self.vit_feature_path = VIT_FEATURE_PATH
 
-        self.images_dir = os.path.join(BEDLAM_DIR, "train_data")
-        self.label_path = os.path.join(BEDLAM_DIR, "processed_labels")
+        self.images_dir = BEDLAM_DIR
+        self.label_path = BEDLAM_LABEL
         self.category_list = os.listdir(self.label_path)
         self.imgnames = {}
         self.scales = {}
         self.centers = {}
-        self.body_poses = {}
+        self.poses_world = {}
+        self.poses_cam = {}
         self.betas = {}
         self.cam_ints = {}
-        self.keypoints = {}
+        self.gtkps2d = {}
+        self.gtkps3d = {}
         self.lengths = {}
         self.cam_exts = {}
-        self.trans_cams = {}
-        self.visible_mask = {}
+        self.trans_world = {}
+        self.trans_cam = {}
+        self.genders = {}
         self.sequence_list = []
+        self.human_id = {}
+        self.human_number = {}
 
+        # ['imgname', 'center', 'scale', 'pose_cam', 'pose_world', 'shape', 'trans_cam', 'trans_world', 'gtkps', 'cam_int', 'cam_ext', 'gender', 'lh_c', 'rh_c', 'lh_s', 'rh_s', 'proj_verts', 'hand_det_conf']
+        
         for category in self.category_list:
             if category not in self.split_name_list:
                 continue
-            sequence_list = os.listdir(os.path.join(self.label_path, category))
-            for seq in sequence_list:
-                seq_name = category + "_" + seq.split(".")[0]
+            exr_path = os.path.join(self.images_dir, category, "depth")
+            if not os.path.exists(exr_path):
+                continue
+            print(category)
+            seq_list = os.listdir(os.path.join(self.label_path, category))
+            for seq in seq_list:
+                seq_name = category + "_" + seq[:10]
                 data = np.load(os.path.join(self.label_path, category, seq), allow_pickle=True)
-                if (data['center'].shape[0] < 5):
-                    continue
-                if "closeup" in seq_name:
-                    height, width = (1280, 720)
-                else:
-                    height, width = (720, 1280)
-                visible_mask = check_human_visibility(data['center'], width, height)
-                if (visible_mask.sum() < 5):
-                    continue
-                self.sequence_list.append(seq_name)
-                self.visible_mask[seq_name] = visible_mask
-                # self.imgnames[seq_name] = data['imgname']
-                self.scales[seq_name] = data['scale']
-                self.centers[seq_name] = data['center']
-                if 'pose_cam' in data:
-                    self.body_poses[seq_name] = data['pose_cam'][:, :NUM_PARAMS_SMPL * 3].astype(np.float) #Change 24
-                elif 'pose' in data:
-                    self.body_poses[seq_name] = data['pose'][:, :NUM_PARAMS_SMPL * 3].astype(np.float) #Change 24
-                else:
-                    self.body_poses[seq_name] = np.zeros((len(self.imgnames[seq_name]), NUM_PARAMS_SMPL*3), dtype=np.float32)
-                # axis-angle to rotation 6d
-                self.body_poses[seq_name] = axis_angle_to_rotation_6d(self.body_poses[seq_name].reshape(-1, NUM_PARAMS_SMPL, 3)).reshape(-1, NUM_PARAMS_SMPL * 6)
-
-                self.betas[seq_name] = data['shape'].astype(np.float)[:,:NUM_BETAS]
-                self.cam_ints[seq_name] = data['cam_int']
-                self.keypoints[seq_name] = data['gtkps'][:,:NUM_JOINTS]
-                self.lengths[seq_name] = self.scales[seq_name].shape[0]
-                if 'cam_ext' in data:
-                    self.cam_exts[seq_name] = data['cam_ext']
-                else:
-                    print("warning: cam_ext not in data!")
-                    self.cam_exts[seq_name] = np.zeros((self.imgnames[seq_name].shape[0], 4, 4))
-
-                #Only for BEDLAM and AGORA
-                if 'trans_cam' in data:
-                    self.trans_cams[seq_name] = data['trans_cam'] + data['cam_ext'][:, :, 3][:, :3]
-                    # self.trans_cams[seq_name] = np.zeros_like(self.trans_cams[seq_name])
-                else:
-                    self.trans_cams[seq_name] = np.zeros((self.imgnames[seq_name].shape[0],3))
                 
+                human_info = data['human_info']
+                if len(human_info) == 0:
+                    continue
+                    
+                if self.sequence_list.count(seq_name) == 0:
+                    self.sequence_list.append(seq_name)
+                    self.imgnames[seq_name] = data['imgname']
+                    self.cam_ints[seq_name] = data['cam_int']
+                    self.cam_exts[seq_name] = data['cam_ext']
+                    self.lengths[seq_name] = self.cam_ints[seq_name].shape[0]
+                
+                if self.human_id.get(seq_name) is None:
+                    self.human_id[seq_name] = []
+                
+                self.genders[seq_name] = []
+                self.betas[seq_name] = []
+                self.poses_cam[seq_name] = []
+                self.poses_world[seq_name] = []
+                self.trans_cam[seq_name] = []
+                self.trans_world[seq_name] = []
+                self.gtkps3d[seq_name] = []
+                self.gtkps2d[seq_name] = []
+                self.centers[seq_name] = []
+                self.scales[seq_name] = []
+
+                self.human_number[seq_name] = data['human_number']
+                
+                for human_dict in human_info:
+                    human_id = human_dict['human_id']
+                    self.human_id[seq_name].append(human_id)
+                    self.genders[seq_name].append(human_dict["genders"])
+
+                    self.betas[seq_name].append(padding_human(np.array(human_dict["betas"]).astype(np.float32), self.lengths[seq_name]))
+                    self.poses_cam[seq_name].append(padding_human(np.array(human_dict['poses_cam']).astype(np.float32), self.lengths[seq_name]))
+                    self.poses_world[seq_name].append(padding_human(np.array(human_dict["poses_world"]).astype(np.float32), self.lengths[seq_name]))
+                    self.trans_cam[seq_name].append(padding_human(human_dict["trans_cam"], self.lengths[seq_name]))
+                    self.trans_world[seq_name].append(padding_human(human_dict["trans_world"], self.lengths[seq_name]))
+                    # self.gtkps3d[seq_name].append(padding_human(np.array(human_dict["gtkps3d"])[:,:NUM_JOINTS], self.lengths[seq_name]))
+                    # self.gtkps2d[seq_name].append(padding_human(np.array(human_dict["gtkps2d"])[:,:NUM_JOINTS], self.lengths[seq_name]))
+                    self.centers[seq_name].append(padding_human(human_dict["centers"], self.lengths[seq_name]))
+                    self.scales[seq_name].append(padding_human(human_dict["scales"], self.lengths[seq_name]))
+
+            
         logging.info(f'Loaded BEDLAM dataset, num samples {len(self.sequence_list)}')
         print(f'Loaded BEDLAM dataset, num samples {len(self.sequence_list)}')
         self.len_train = len(self.sequence_list)
@@ -337,18 +397,10 @@ class BEDLAMDataset(BaseDataset):
             seq_name = self.sequence_list[seq_index]
 
         if ids is None:
-            # seq_len = np.random.randint(10, 40)  # choose length between 20 and 40
             seq_len = img_per_seq
-            # seq_len = 10
-            # seq_len = min(seq_len, self.lengths[seq_name])
-            valid_idx = np.nonzero(self.visible_mask[seq_name])[0]
-            start_idx = np.random.randint(0, valid_idx.shape[0] - seq_len + 1)
+            seq_len = min(seq_len, self.lengths[seq_name])
+            start_idx = np.random.randint(0, self.lengths[seq_name] - seq_len + 1)
             ids = np.arange(start_idx, start_idx + seq_len)
-            ids = valid_idx[ids]
-            assert self.visible_mask[seq_name][ids].all()
-            # ids = np.random.choice(
-            #     len(metadata), img_per_seq, replace=self.allow_duplicate_img
-            # )
 
         target_image_shape = self.get_target_shape(aspect_ratio)
 
@@ -360,25 +412,23 @@ class BEDLAMDataset(BaseDataset):
         extrinsics = []
         intrinsics = []
         original_sizes = []
-        smpl_params_list = []
-        bbx_xys_list = []
-        kp2d_list = []
-        vit_feature_list = []
-
-        category_name, sequence_name, human_id = seq_name[:-14], seq_name[-13:-3], seq_name[-2:]
-        vit_feature_file = os.path.join(self.vit_feature_path, category_name, sequence_name + "_" + human_id + ".pkl")
-        vit_feature = pickle.load(open(vit_feature_file, "rb"))
-
+        full_mask_list = []
+        smplx_params_camera_dict = {}
+        smplx_params_world_dict = {}
+        human_mask_dict = {}
+        # bbx_xys_list = []
+        # kp2d_list = []
+        category_name, sequence_name = seq_name[:-11], seq_name[-10:]
         for i in ids:
-            color_image_path = osp.join(self.images_dir, category_name, "png", sequence_name, sequence_name + f"_{i:04d}.png")
-
+            view_index = i * 5
+            color_image_path = osp.join(self.images_dir, category_name, "png", sequence_name, sequence_name + f"_{view_index:04d}.png")
             image = read_rgb_image(color_image_path)
-
-            if self.load_depth:
-                depth_path = osp.join(self.images_dir, category_name, "depth", sequence_name, sequence_name + f"_{i:04d}_depth.exr")
-                depth_map = read_depth_image(depth_path, 1.0)
-                # mask_path = osp.join(metadata["mask"], f"{i:06d}.png")
-                # human_mask = read_mask_image(mask_path)
+            
+            exr_path = osp.join(self.images_dir, category_name, "exr_depth", sequence_name, sequence_name + f"_{view_index:04d}.exr")
+            if self.load_depth and os.path.exists(exr_path):
+                depth_map = read_depth_image(exr_path)
+                if depth_map.shape != image.shape[:2]:
+                    depth_map = np.rot90(depth_map, k=-1)
 
                 depth_map = threshold_depth_map(
                     depth_map, min_percentile=-1, max_percentile=98
@@ -386,21 +436,67 @@ class BEDLAMDataset(BaseDataset):
                 if depth_map.shape != image.shape[:2]:
                     # reshape depth map to match image size
                     depth_map = cv2.resize(depth_map, (image.shape[1], image.shape[0]), interpolation=cv2.INTER_NEAREST)
+                point_mask = (depth_map > 0) & (depth_map < 20.0)
             else:
-                depth_map = None
+                depth_map = np.zeros_like(image[:, :, 0], dtype=np.float32)
+                point_mask = np.zeros_like(image[:, :, 0], dtype=bool)
+            
+            mask_list = []
+            mask_test_list = []
+            idx = 0
+            for human_id in range(self.human_number[seq_name]):
 
+                if self.load_mask:
+                    mask_hair_path = os.path.join(self.images_dir, category_name, "masks", seq_name[-10:], seq_name[-10:] + f"_{view_index:04d}_{human_id:02}_hair.png")
+                    mask_body_path = os.path.join(self.images_dir,category_name, "masks", seq_name[-10:], seq_name[-10:] + f"_{view_index:04d}_{human_id:02}_body.png")
+                    mask_clothing_path = os.path.join(self.images_dir, category_name, "masks", seq_name[-10:], seq_name[-10:] + f"_{view_index:04d}_{human_id:02}_clothing.png")
+                    mask_hair, mask_body, mask_clothing = None, None, None
+                    if os.path.exists(mask_hair_path):
+                        mask_hair = read_mask_image(mask_hair_path)
+                        if mask_hair.shape != image.shape[:2]:
+                            mask_hair = np.rot90(mask_hair, k=-1)
+                    else:
+                        mask_hair = np.zeros(image.shape[:2], dtype=np.uint8)
+                    if os.path.exists(mask_body_path):
+                        mask_body = read_mask_image(mask_body_path)
+                        if mask_body.shape != image.shape[:2]:
+                            mask_body = np.rot90(mask_body, k=-1)
+                    else:
+                        mask_body = np.zeros(image.shape[:2], dtype=np.uint8)
+                    if os.path.exists(mask_clothing_path):
+                        mask_clothing = read_mask_image(mask_clothing_path)
+                        if mask_clothing.shape != image.shape[:2]:
+                            mask_clothing = np.rot90(mask_clothing, k=-1)
+                    else:
+                        mask_clothing = np.zeros(image.shape[:2], dtype=np.uint8)
+                    mask_human = np.clip(mask_hair + mask_body + mask_clothing, 0, 1)
+                
+                if human_id in self.human_id[seq_name]:
+                    smplx_params_each_world = np.concatenate([self.poses_world[seq_name][idx][i], self.trans_world[seq_name][idx][i], self.betas[seq_name][idx][i]], axis=0)
+                    smplx_params_each_camera = np.concatenate([self.poses_cam[seq_name][idx][i], self.trans_cam[seq_name][idx][i], self.betas[seq_name][idx][i]], axis=0)
+
+                    if smplx_params_world_dict.get(idx) is None:
+                        smplx_params_world_dict[idx] = []
+                        smplx_params_camera_dict[idx] = []
+                        human_mask_dict[idx] = []
+                    
+                    smplx_params_world_dict[idx].append(smplx_params_each_world)
+                    smplx_params_camera_dict[idx].append(smplx_params_each_camera)
+                    mask_list.append(mask_human)
+                    idx += 1
+                else:
+                    mask_test_list.append(mask_human)
+            mask_list = mask_list + mask_test_list
             original_size = np.array(image.shape[:2])
+            
             extri_opencv = np.array(self.cam_exts[seq_name][i][:3, :])
             intri_opencv = np.array(self.cam_ints[seq_name][i])
-            smpl_params = np.concatenate([self.body_poses[seq_name][i], self.trans_cams[seq_name][i], self.betas[seq_name][i]], axis=0)
-            # print("smpl_params: ", self.body_poses[seq_name][i].shape, self.trans_cams[seq_name][i].shape, self.betas[seq_name][i].shape)
-            bbx_xys = np.concatenate([self.centers[seq_name][i], np.array([self.scales[seq_name][i]])], axis=0)
-            kp2d = self.keypoints[seq_name][i][openpose2coco_mapping]
-            # 20221020_3-8_250_highbmihand_zoom_highSchoolGym_a/seq_000233_02.npz
-            vit_feature = vit_feature[i]
+            # bbx_xys = np.concatenate([self.centers[seq_name][i], np.array([self.scales[seq_name][i]])], axis=0)
+            # kp2d = self.keypoints[seq_name][i][openpose2coco_mapping]
             (
                 image,
                 depth_map,
+                mask_list, 
                 extri_opencv,
                 intri_opencv,
                 world_coords_points,
@@ -412,15 +508,17 @@ class BEDLAMDataset(BaseDataset):
             ) = self.process_one_image(
                 image,
                 depth_map,
+                mask_list,
                 extri_opencv,
                 intri_opencv,
                 original_size,
                 target_image_shape,
-                bbx_xys, 
-                kp2d, 
+                None,
+                None, 
                 filepath=osp.join(self.images_dir, category_name, "png", sequence_name),
             )
-            # print("bbx_xys: ", bbx_xys[0], bbx_xys[1], bbx_xys[2] * 200)
+            for idx, human_id in enumerate(self.human_id[seq_name]):
+                human_mask_dict[idx].append(mask_list[idx])
 
             images.append(image)
             depths.append(depth_map)
@@ -430,15 +528,20 @@ class BEDLAMDataset(BaseDataset):
             world_points.append(world_coords_points)
             point_masks.append(point_mask)
             original_sizes.append(original_size)
-            smpl_params_list.append(smpl_params)
-            bbx_xys_list.append(bbx_xys)
-            kp2d_list.append(kp2d)
-            vit_feature_list.append(vit_feature)
+            full_mask = np.zeros_like(mask_list[0], dtype=np.uint8)
+            for idx in range(len(mask_list)):
+                full_mask = np.clip(full_mask + mask_list[idx], 0, 1)
+            full_mask_list.append(full_mask)
 
         set_name = "bedlam"
-        # vit_features = self.extractor.extract_video_features(images, bbx_xys)
-        # (N, 1024)
-        vit_feature_list = np.stack(vit_feature_list, axis=0)
+
+        # for i in range(len(images)):
+        #     os.makedirs("output/images", exist_ok=True)
+        #     cv2.imwrite("output/images/debug_images_{}.png".format(i), images[i][:, :, ::-1] * 255)
+
+        # for i in range(len(depths)):
+        #     os.makedirs("output/depth", exist_ok=True)
+        #     cv2.imwrite("output/depth/debug_depth_{}.png".format(i), depths[i] / np.max(depths[i]) * 255)
 
         batch = {
             "seq_name": set_name + "_" + seq_name,
@@ -452,11 +555,22 @@ class BEDLAMDataset(BaseDataset):
             "world_points": world_points,
             "point_masks": point_masks,
             "original_sizes": original_sizes,
-            "smpl_params": smpl_params_list,
-            "bbx_xys": bbx_xys_list, 
-            "vit_feature": vit_feature_list, 
-            "kp2d": kp2d_list
+            "smplx_params_world_list": np.array(list(smplx_params_world_dict.values())), # (views, num_humans, param_dim)
+            "smplx_params_camera_list": np.array(list(smplx_params_camera_dict.values())), 
+            "human_mask_list": np.array(list(human_mask_dict.values())), 
+            "full_mask": full_mask_list, 
+            "view_index": np.arange(len(extrinsics)),
+            # "bbx_xys": bbx_xys_list, 
+            # "kp2d": kp2d_list
         }
+        # print("smplx_params_world_list: ", batch["smplx_params_world_list"].shape)
+        # print("smplx_params_camera_list: ", batch["smplx_params_camera_list"].shape)
+        # print("human_mask_list: ", batch["human_mask_list"].shape)
+        # print("full_mask_list: ", np.array(batch["full_mask"]).shape)
+        # smplx_params_world_list:  (2, 4, 184)
+        # smplx_params_camera_list:  (2, 4, 184)
+        # human_mask_list:  (2, 4, 518, 518)
+        # full_mask_list:  (4, 518, 518)
         # extrinsics:  (10, 4, 4)
         # intrinsics:  (10, 3, 3)
         # body_poses:  (10, 72)
@@ -486,7 +600,8 @@ if __name__ == "__main__":
     bedlam_dataset = BEDLAMDataset(
         common_conf=cfg.data.train.common_config,
         split="train",
-        BEDLAM_DIR="/mnt/kostas_home/boaoshi/bedlam_decompress",
+        BEDLAM_DIR="/vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2",
+        BEDLAM_LABEL="/vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2_labels",
         min_num_images=24,
         len_train=100000,
         len_test=10000,

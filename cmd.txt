@@ -42,6 +42,18 @@ torchrun --nproc_per_node=4 launch.py --config exp_41_smplx_decoder_finetune_und
 exp_41_smplx_decoder_finetune_under_vggt_cross_attn_only_geo.yaml
 torchrun --nproc_per_node=4 launch.py --config exp_41_smplx_decoder_finetune_under_vggt_cross_attn_only_geo.yaml
 
+6. I found mask is not good. I need pretrain VGGT with mask, (densepose only predict mask part)
+exp_42_pretrain_densepose_with_mask.yaml
+torchrun --nproc_per_node=4 launch.py --config exp_42_pretrain_densepose_with_mask.yaml
+exp_42_smplx_decoder_finetune_under_mask_pretrain.yaml
+torchrun --nproc_per_node=2 launch.py --config exp_42_smplx_decoder_finetune_under_mask_pretrain.yaml
+
+python inference/inference.py \
+    --video_path test_imgs/seq_000000 \
+    --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_42_smplx_decoder_finetune_under_mask_pretrain/ckpts/checkpoint_110.pt \
+    --cfg training/config/exp_42_smplx_decoder_finetune_under_mask_pretrain_test.yaml
+
+
 ablation (where to apply mask)
 
 1. 
