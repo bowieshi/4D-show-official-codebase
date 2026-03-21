@@ -480,13 +480,6 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
         image_hw = images.shape[-2:]
         pred_extrinsics, pred_intrinsics = pose_encoding_to_extri_intri(pose_enc_list[-1], image_size_hw=image_hw, pose_encoding_type="absT_quaR_FoV", build_intrinsics=True)
 
-        pointmaps_variant, pointmaps_variant_conf = self.point_head(
-            aggregated_tokens_list, images, patch_start_idx
-        )
-        predictions["pointmaps_variant"] = pointmaps_variant
-        predictions["pointmaps_variant_conf"] = pointmaps_variant_conf
-        
-
         B, S, C, H, W = images.shape
         masks = (255 - masks.to(images.device)) / 255.0
 
@@ -503,7 +496,10 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
         masked_embeddings_list = []
         for layer_idx in self.intermediate_layer_idx:
             if self.cfg.direct_patch_mask == True and layer_idx in self.cfg.direct_patch_mask_layer:
-                x = aggregated_tokens_list[layer_idx][:, :, patch_start_idx:] * patch_mask.unsqueeze(-1)
+                aggregated_tokens_list[layer_idx][:, :, patch_start_idx:] *= 0.0
+                # patch_mask.unsqueeze(-1)
+                x = aggregated_tokens_list[layer_idx][:, :, patch_start_idx:]
+                # x = aggregated_tokens_list[layer_idx][:, :, patch_start_idx:] * patch_mask.unsqueeze(-1)
             else:
                 x = aggregated_tokens_list[layer_idx][:, :, patch_start_idx:]
 
@@ -517,6 +513,11 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             predictions["densepose_maps_variant_list"] = dp_map
             predictions["densepose_maps_conf_variant_list"] = dp_map_conf
 
+        pointmaps_variant, pointmaps_variant_conf = self.point_head(
+            aggregated_tokens_list, images, patch_start_idx
+        )
+        predictions["pointmaps_variant"] = pointmaps_variant
+        predictions["pointmaps_variant_conf"] = pointmaps_variant_conf
 
         if self.cfg.enable_smplx:
             B, S, C, H, W = images.shape

@@ -49,7 +49,7 @@ exp_42_smplx_decoder_finetune_under_mask_pretrain.yaml
 torchrun --nproc_per_node=2 launch.py --config exp_42_smplx_decoder_finetune_under_mask_pretrain.yaml
 
 python inference/inference.py \
-    --video_path test_imgs/seq_000000 \
+    --video_path test_imgs/downtown \
     --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_42_smplx_decoder_finetune_under_mask_pretrain/ckpts/checkpoint_110.pt \
     --cfg training/config/exp_42_smplx_decoder_finetune_under_mask_pretrain_test.yaml
 

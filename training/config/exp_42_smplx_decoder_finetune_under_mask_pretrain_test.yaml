@@ -341,7 +341,8 @@ model:
     enable_densepose: False
     enable_vggt_mask_encoder: True
     direct_patch_mask: False
-    direct_patch_mask_layer: [23, 17, 11, 4]
+    direct_patch_mask_layer: [11, 4]
+    # 23, 17, 11, 4
     enable_smplx: True
     enable_invariant_pointmap: False
     decoder_enable_mask: False

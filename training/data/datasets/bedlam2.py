@@ -723,7 +723,7 @@ if __name__ == "__main__":
         batch["images"] = batch["images"].transpose(1, 0, 2, 3, 4)  # (views, H, W, 3)
         rgb_gt = batch["images"][0]
         # batch["smplx_params_camera_list"] (B, H, S, 184)
-        # intrinsic:  torch.Size([S, B, 3, 3])                                                                                                                                                                
+        # intrinsic:  torch.Size([S, B, 3, 3])
         # smplx_params:  torch.Size([4, 184])
 
         # batch t
