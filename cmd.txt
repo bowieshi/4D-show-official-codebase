@@ -53,6 +53,13 @@ python inference/inference.py \
     --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_42_smplx_decoder_finetune_under_mask_pretrain/ckpts/checkpoint_110.pt \
     --cfg training/config/exp_42_smplx_decoder_finetune_under_mask_pretrain_test.yaml
 
+7. The mask have too much redundency, I will use geometry token which is more compact
+exp_43_smplx_decoder_finetune_under_mask_pretrain_geometry_token.yaml
+torchrun --nproc_per_node=2 launch.py --config exp_43_smplx_decoder_finetune_under_mask_pretrain_geometry_token.yaml
+python inference/inference.py \
+    --video_path test_imgs/downtown_arguing_00 \
+    --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_43_smplx_decoder_finetune_under_mask_pretrain_geometry_token/ckpts/checkpoint_105.pt \
+    --cfg training/config/exp_43_smplx_decoder_finetune_under_mask_pretrain_geometry_token.yaml
 
 ablation (where to apply mask)
 

@@ -17,6 +17,7 @@ import matplotlib.pyplot as plt
 from typing import Dict, List, Tuple, Type
 
 from .common import LayerNorm2d
+from .twoway_transformer_phmr import Attention
 # from prompt_hmr.smpl_family import SMPLX
 
 # SMPLX_MODEL_DIR = 'data/body_models/smplx/models/smplx'
@@ -48,6 +49,9 @@ class SMPLDecoder(nn.Module):
         self.transformer = transformer
         self.smpl_token = nn.Embedding(2, transformer_dim) # smpl_loc
         self.scale_token = nn.Embedding(1, transformer_dim) # scale
+        self.geometry_token = nn.Embedding(1, transformer_dim) # geometry summary token
+        self.geometry_token_to_geometry = Attention(transformer_dim, transformer.num_heads, downsample_rate=2)
+        self.geometry_token_norm = nn.LayerNorm(transformer_dim)
 
         # self.intermediate_layer_idx = [23, 17, 11, 4]
         # self.adaptor = nn.Linear(transformer_dim * 2, transformer_dim)
@@ -70,7 +74,7 @@ class SMPLDecoder(nn.Module):
         crossperson: bool,
         save_attn: bool = False,
         attn_output_dir: str = "./output_attn",
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         Predict masks given image and prompt embeddings.
         """
@@ -85,9 +89,22 @@ class SMPLDecoder(nn.Module):
         # Concatenate output tokens
         smpl_tokens = self.smpl_token.weight
         scale_token = self.scale_token.weight
+        geometry_token = self._encode_geometry_token(
+            geometry_embeddings_list=geometry_embeddings_list,
+            batch_size=sparse_prompt_embeddings.size(0),
+            device=sparse_prompt_embeddings.device,
+            dtype=sparse_prompt_embeddings.dtype,
+            return_attn=save_attn,
+        )
+        if save_attn:
+            geometry_token, geometry_token_attn_maps = geometry_token
+            self._save_geometry_token_attention_heatmaps(
+                geometry_token_attn_maps=geometry_token_attn_maps,
+                output_dir=attn_output_dir,
+            )
         output_tokens = torch.cat((smpl_tokens, scale_token), dim=0)
         output_tokens = output_tokens.unsqueeze(0).expand(sparse_prompt_embeddings.size(0), -1, -1)
-        tokens = torch.cat((output_tokens, sparse_prompt_embeddings), dim=1)
+        tokens = torch.cat((output_tokens, geometry_token, sparse_prompt_embeddings), dim=1)
 
         # src = image_embeddings.reshape(B * S, dim, patch_H, patch_W)
         # Expand per-image data in batch direction to be per-mask
@@ -98,23 +115,30 @@ class SMPLDecoder(nn.Module):
         if dense_prompt_embeddings is not None:
             src = src + dense_prompt_embeddings
         # src:  torch.Size([50, 1024, 37, 37])
-        if geometry_embeddings_list is not None:
-            for i in range(len(geometry_embeddings_list)):
-                geometry_embeddings_list[i] = geometry_embeddings_list[i].permute(0, 3, 1, 2)
         # Run the transformer
         if save_attn:
             hs, src, attn_outputs = self.transformer(
                 src,
                 pos_src,
-                geometry_embeddings_list,
+                None,
                 tokens,
                 crossperson=crossperson,
+                use_geometry_attention=False,
+                disable_image_attn_token_indices=(2, 3),
                 return_attn=True,
             )
             self._save_attention_heatmaps(attn_outputs, attn_output_dir)
         else:
-            hs, src = self.transformer(src, pos_src, geometry_embeddings_list, tokens, crossperson=crossperson)
-        smpl_token, loc_token, scale_token = hs[:, :3, :].permute(1, 0, 2)
+            hs, src = self.transformer(
+                src,
+                pos_src,
+                None,
+                tokens,
+                crossperson=crossperson,
+                use_geometry_attention=False,
+                disable_image_attn_token_indices=(2, 3),
+            )
+        smpl_token, loc_token, scale_token, geometry_token = hs[:, :4, :].permute(1, 0, 2)
 
         # Predictions
         pose = self.pose_head(smpl_token) + self.init_pose
@@ -128,7 +152,80 @@ class SMPLDecoder(nn.Module):
         
         smplx_params = torch.cat([pose, transl, shape], dim=-1)
 
-        return smplx_params, scale
+        return smplx_params, scale, geometry_token
+
+
+    def _encode_geometry_token(
+        self,
+        geometry_embeddings_list: torch.Tensor,
+        batch_size: int,
+        device: torch.device,
+        dtype: torch.dtype,
+        return_attn: bool = False,
+    ) -> torch.Tensor:
+        geometry_token = self.geometry_token.weight.unsqueeze(0).expand(batch_size, -1, -1).to(device=device, dtype=dtype)
+        geometry_token_attn_maps: List[torch.Tensor] = []
+
+        if geometry_embeddings_list is None or len(geometry_embeddings_list) == 0:
+            if return_attn:
+                return geometry_token, geometry_token_attn_maps
+            return geometry_token
+
+        for geometry_embeddings in geometry_embeddings_list[:4]:
+            if geometry_embeddings is None:
+                continue
+
+            if geometry_embeddings.dim() != 4:
+                continue
+
+            if geometry_embeddings.shape[-1] == self.transformer_dim:
+                geom_h, geom_w = geometry_embeddings.shape[1], geometry_embeddings.shape[2]
+                geometry_tokens = geometry_embeddings.reshape(geometry_embeddings.shape[0], -1, self.transformer_dim)
+            elif geometry_embeddings.shape[1] == self.transformer_dim:
+                geom_h, geom_w = geometry_embeddings.shape[2], geometry_embeddings.shape[3]
+                geometry_tokens = geometry_embeddings.flatten(2).permute(0, 2, 1)
+            else:
+                continue
+
+            geometry_tokens = geometry_tokens.to(device=device, dtype=dtype)
+            if return_attn:
+                geometry_attn, geometry_token_to_geometry_attn = self.geometry_token_to_geometry(
+                    q=geometry_token,
+                    k=geometry_tokens,
+                    v=geometry_tokens,
+                    return_attn=True,
+                )
+                geometry_token_to_geometry_attn = geometry_token_to_geometry_attn.mean(dim=1)[:, 0, :]
+                geometry_token_attn_maps.append(geometry_token_to_geometry_attn.view(batch_size, geom_h, geom_w))
+            else:
+                geometry_attn = self.geometry_token_to_geometry(q=geometry_token, k=geometry_tokens, v=geometry_tokens)
+            geometry_token = self.geometry_token_norm(geometry_token + geometry_attn)
+
+        if return_attn:
+            return geometry_token, geometry_token_attn_maps
+        return geometry_token
+
+    def _save_geometry_token_attention_heatmaps(
+        self,
+        geometry_token_attn_maps: List[torch.Tensor],
+        output_dir: str,
+    ) -> None:
+        os.makedirs(output_dir, exist_ok=True)
+
+        for layer_idx, attn_maps in enumerate(geometry_token_attn_maps):
+            if attn_maps is None or attn_maps.shape[0] == 0:
+                continue
+
+            attn_maps = attn_maps.detach().float().cpu().numpy()
+
+            for batch_idx in range(attn_maps.shape[0]):
+                sample_dir = os.path.join(output_dir, f"sample_{batch_idx:04d}")
+                os.makedirs(sample_dir, exist_ok=True)
+                self._write_single_heatmap(
+                    attn_maps[batch_idx],
+                    os.path.join(sample_dir, f"geometry_token_layer_{layer_idx}_to_geometry.png"),
+                    title=f"Geometry Token | Layer {layer_idx} | Cross-Attn to Geometry Patches",
+                )
     
 
     def decode_transl(self, cam_int, transl, depth):

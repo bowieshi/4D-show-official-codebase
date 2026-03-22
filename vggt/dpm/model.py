@@ -201,7 +201,7 @@ class VDPM(nn.Module):
             # self.position_getter = PositionGetter()
             # pos = self.position_getter(B * S, patch_H, patch_W, device=dense_embeddings.device)
             img_pe = self.prompt_encoder.get_dense_pe(size=dense_prompt_embeddings.shape[-2:])
-            smplx_params, scale = self.smpl_decoder(
+            smplx_params, scale, geometry_feature = self.smpl_decoder(
                 pred_intrinsics.reshape(B*S, 3, 3), 
                 aggregated_tokens_list, 
                 image_embeddings, 
@@ -212,8 +212,10 @@ class VDPM(nn.Module):
             )
             smplx_params = smplx_params.reshape(B, S, -1)
             scale = scale.reshape(B, S, -1)
+            geometry_feature = geometry_feature.reshape(B, S, -1)
             predictions["smplx_params"] = smplx_params
             predictions["scale"] = scale
+            predictions["geometry_feature"] = geometry_feature
             predictions["sampled_idx_list"] = sampled_idx_list
 
         aggregated_tokens_list_dpt = aggregated_tokens_list
@@ -320,7 +322,7 @@ class VDPM(nn.Module):
             sampled_masks_list = batch["human_mask_list"]
             sparse_prompt_embeddings, dense_prompt_embeddings = self.prompt_encoder(masks=sampled_masks_list)
             img_pe = self.prompt_encoder.get_dense_pe(size=dense_prompt_embeddings.shape[-2:])
-            smplx_params, scale = self.smpl_decoder(
+            smplx_params, scale, geometry_feature = self.smpl_decoder(
                 pred_intrinsics.reshape(B*S, 3, 3), 
                 aggregated_tokens_list, 
                 image_embeddings, 
@@ -331,9 +333,11 @@ class VDPM(nn.Module):
             )
             smplx_params = smplx_params.reshape(B, S, -1)
             scale = scale.reshape(B, S, -1)
+            geometry_feature = geometry_feature.reshape(B, S, -1)
 
             predictions["smplx_params"] = smplx_params
             predictions["scale"] = scale
+            predictions["geometry_feature"] = geometry_feature
         
 
         aggregated_tokens_list_dpt = aggregated_tokens_list

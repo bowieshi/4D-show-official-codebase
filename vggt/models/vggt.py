@@ -449,7 +449,7 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             for i, layer_idx in enumerate(self.intermediate_layer_idx):
                 geometry_embeddings_list.append(self.geometry_injector(masked_embeddings_list[i].reshape(B*S, patch_h, patch_w, -1)))
             geometry_embeddings_list = geometry_embeddings_list[::-1]
-            smplx_params, scale = self.smpl_decoder(
+            smplx_params, scale, geometry_feature = self.smpl_decoder(
                 batch["intrinsics"].reshape(B*S, 3, 3).to(image_embeddings.device),
                 geometry_embeddings_list, 
                 image_embeddings, 
@@ -460,8 +460,10 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             )
             smplx_params = smplx_params.reshape(B, S, -1)
             scale = scale.reshape(B, S, -1)
+            geometry_feature = geometry_feature.reshape(B, S, -1)
             predictions["smplx_params"] = smplx_params
             predictions["scale"] = scale
+            predictions["geometry_feature"] = geometry_feature
         
         return predictions
     
@@ -545,7 +547,7 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             for i, layer_idx in enumerate(self.intermediate_layer_idx):
                 geometry_embeddings_list.append(self.geometry_injector(masked_embeddings_list[i].reshape(B*S, patch_h, patch_w, -1)))
             geometry_embeddings_list = geometry_embeddings_list[::-1]
-            smplx_params, scale = self.smpl_decoder(
+            smplx_params, scale, geometry_feature = self.smpl_decoder(
                 pred_intrinsics.reshape(B*S, 3, 3), 
                 geometry_embeddings_list, 
                 image_embeddings, 
@@ -557,8 +559,10 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             )
             smplx_params = smplx_params.reshape(B, S, -1)
             scale = scale.reshape(B, S, -1)
+            geometry_feature = geometry_feature.reshape(B, S, -1)
             predictions["smplx_params"] = smplx_params
             predictions["scale"] = scale
+            predictions["geometry_feature"] = geometry_feature
 
         return predictions
     
