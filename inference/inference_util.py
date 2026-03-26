@@ -391,17 +391,22 @@ def save_human_point_clouds(complete_scene_point_clouds, scene_only_point_clouds
         seq_name: Sequence name
         results: Results dictionary containing human masks and point maps
     """
-    human_only_dir = os.path.join(
-        output_dir, seq_name, "human_only_point_clouds")
+    human_only_dir = os.path.join(output_dir, seq_name, "human_only_point_clouds")
     os.makedirs(human_only_dir, exist_ok=True)
 
     # Try to use human masks for more accurate extraction
-    if results is not None and 'human_masks' in results and 'point_map' in results:
-        point_map = results['point_map']  # [S, H, W, 3] - Camera coordinates
+    if results is not None and 'human_masks' in results:
+        depth = results['depth']  # [S, H, W] - depth map
+        intrinsics = results['pred_intrinsics']  # [S, 3, 3]
+        extrinsics = results['extrinsics']  # [S, 3, 4]
+        identity_extrinsics = torch.eye(4).unsqueeze(0).expand(extrinsics.shape[0], -1, -1)[:, :3]  # [S, 4, 4]
+        
+        # Project depth map to 3D points in world coordinates using intrinsics and extrinsics
+        point_map = unproject_depth_map_to_point_map(depth, identity_extrinsics, intrinsics)  # [S, H, W, 3] - Camera coordinates
+
         depth_conf = results['depth_conf']  # [S, H, W, 1]
         human_masks = results['human_masks']  # [num_humans, S, H, W]
         # [S, 3, 4] or [S, 4, 4] - World-to-camera transformation
-        extrinsics = results['extrinsics']
         # [S, 3, H, W] - Original RGB images
         rgb_images = results.get('rgb_images', None)
 
@@ -410,7 +415,7 @@ def save_human_point_clouds(complete_scene_point_clouds, scene_only_point_clouds
 
             # Extract human points using masks
             # [H, W, 3] - Camera coordinates
-            frame_points = point_map[frame_idx].numpy()
+            frame_points = point_map[frame_idx]
             frame_conf = depth_conf[frame_idx].squeeze(-1).numpy()  # [H, W]
 
             # Get extrinsics for this frame
@@ -1169,6 +1174,8 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30, chunk_overlap=10
 
     # Initialize lists to store globally aligned, de-duplicated chunk results
     merged_results = {
+        "depth": [],
+        "depth_conf": [],
         'point_map': [],
         'extrinsics': [],
         'pred_intrinsics': [],
@@ -1208,17 +1215,19 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30, chunk_overlap=10
             with autocast('cuda'):
                 predictions = vdpm_model.inference(input_dict, use_gt_intri=use_gt_intri)
             pointmaps_variant, pointmaps_variant_conf = predictions["pointmaps_variant"], predictions["pointmaps_variant_conf"]
+            depth, depth_conf = predictions["depth"], predictions["depth_conf"]
             pose_enc = predictions["pose_enc"]
             image_hw = rgbs_chunk.shape[2:]  # (H, W)
             extrinsics, intrinsics = pose_encoding_to_extri_intri(pose_enc, image_size_hw=image_hw, pose_encoding_type="absT_quaR_FoV", build_intrinsics=True)
             
-            if "densepose_maps_variant_list" in predictions:
-                dp_map, dp_map_conf = predictions["densepose_maps_variant_list"], predictions["densepose_maps_conf_variant_list"]
+            # if "densepose_maps_variant_list" in predictions:
+            #     dp_map, dp_map_conf = predictions["densepose_maps_variant_list"], predictions["densepose_maps_conf_variant_list"]
             if "smplx_params" in predictions:
                 smplx_params_145 = predictions["smplx_params"]
                 scale = predictions["scale"]
                 scale = torch.mean(scale).item()  # Get scalar value from tensor
                 pointmaps_variant = pointmaps_variant * scale
+                depth = depth * scale
                 extrinsics[:, :, :, 3] = extrinsics[:,:, :, 3] * scale  # Scale the translation part of extrinsics
                 smplx_params_184 = smplx_params_from145_to184(smplx_params_145.reshape(-1, 145)) # (N*S, 184)
                 pose_aa, trans_cam, betas = smplx_params_184[:, :165], smplx_params_184[:, 165:168], smplx_params_184[:, 168:178]
@@ -1229,13 +1238,15 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30, chunk_overlap=10
             # extrinsic: [1, chunk_frames, 3, 4]
             # make it [1, chunk_frames, 4, 4] by adding [0, 0, 0, 1] row
             bottom_row = torch.tensor([0, 0, 0, 1], device=extrinsics.device).view(1, 1, 1, 4).expand(1, extrinsics.shape[1], 1, 4)  # [1, chunk_frames, 1, 4]
-            extrinsics = torch.cat([extrinsics, bottom_row], dim=2)  #
+            extrinsics = torch.cat([extrinsics, bottom_row], dim=2)
 
             chunk_result = {
+                "depth": depth.squeeze(0).cpu(),
+                "depth_conf": depth_conf.squeeze(0).cpu(),
                 'point_map': pointmaps_variant.squeeze(0).cpu(),
+                'point_map_conf': pointmaps_variant_conf.squeeze(0).cpu(),
                 'extrinsics': extrinsics.squeeze(0).float().cpu(),
                 'pred_intrinsics': intrinsics.squeeze(0).float().cpu(),
-                'point_map_conf': pointmaps_variant_conf.squeeze(0).cpu(),
                 'pred_pose_aa': pose_aa.float().cpu(),
                 'pred_trans_cam': trans_cam.float().cpu(),
                 'pred_betas': betas.float().cpu(),
@@ -1267,8 +1278,7 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30, chunk_overlap=10
                 chunk_result['extrinsics'] = aligned_extrinsics
 
             # Align point_map to the same global world frame as chunk extrinsics.
-            chunk_result['point_map'] = _transform_point_map_with_se3(
-                chunk_result['point_map'], global_from_local)
+            chunk_result['point_map'] = _transform_point_map_with_se3(chunk_result['point_map'], global_from_local)
 
             # Drop overlap frames from the current chunk to avoid duplicates.
             keep_start = overlap_len if chunk_idx > 0 else 0
@@ -1283,7 +1293,6 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30, chunk_overlap=10
     human_result = {}
     for key in merged_results:
         human_result[key] = torch.cat(merged_results[key], dim=0)
-    human_result['depth_conf'] = human_result['point_map_conf']
     # Transform pred_trans_cam from camera coordinates to world coordinates
     # Create SMPL dict for transformation
     smpl_dict = {
@@ -1315,6 +1324,163 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30, chunk_overlap=10
     main_result['human_masks'] = data_dict['human_masks']
     return main_result
 
+
+def unproject_depth_map_to_point_map(
+    depth_map: np.ndarray, extrinsics_cam: np.ndarray, intrinsics_cam: np.ndarray
+) -> np.ndarray:
+    """
+    Unproject a batch of depth maps to 3D world coordinates.
+
+    Args:
+        depth_map (np.ndarray): Batch of depth maps of shape (S, H, W, 1) or (S, H, W)
+        extrinsics_cam (np.ndarray): Batch of camera extrinsic matrices of shape (S, 3, 4)
+        intrinsics_cam (np.ndarray): Batch of camera intrinsic matrices of shape (S, 3, 3)
+
+    Returns:
+        np.ndarray: Batch of 3D world coordinates of shape (S, H, W, 3)
+    """
+    if isinstance(depth_map, torch.Tensor):
+        depth_map = depth_map.cpu().numpy()
+    if isinstance(extrinsics_cam, torch.Tensor):
+        extrinsics_cam = extrinsics_cam.cpu().numpy()
+    if isinstance(intrinsics_cam, torch.Tensor):
+        intrinsics_cam = intrinsics_cam.cpu().numpy()
+
+    world_points_list = []
+    for frame_idx in range(depth_map.shape[0]):
+        cur_world_points, _, _ = depth_to_world_coords_points(
+            depth_map[frame_idx].squeeze(-1), extrinsics_cam[frame_idx], intrinsics_cam[frame_idx]
+        )
+        world_points_list.append(cur_world_points)
+    world_points_array = np.stack(world_points_list, axis=0)
+
+    return world_points_array
+
+
+def depth_to_world_coords_points(
+    depth_map: np.ndarray,
+    extrinsic: np.ndarray,
+    intrinsic: np.ndarray,
+    eps=1e-8,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Convert a depth map to world coordinates.
+
+    Args:
+        depth_map (np.ndarray): Depth map of shape (H, W).
+        intrinsic (np.ndarray): Camera intrinsic matrix of shape (3, 3).
+        extrinsic (np.ndarray): Camera extrinsic matrix of shape (3, 4). OpenCV camera coordinate convention, cam from world.
+
+    Returns:
+        tuple[np.ndarray, np.ndarray]: World coordinates (H, W, 3) and valid depth mask (H, W).
+    """
+    if depth_map is None:
+        return None, None, None
+
+    # Valid depth mask
+    point_mask = depth_map > eps
+
+    # Convert depth map to camera coordinates
+    cam_coords_points = depth_to_cam_coords_points(depth_map, intrinsic)
+
+    # Multiply with the inverse of extrinsic matrix to transform to world coordinates
+    # extrinsic_inv is 4x4 (note closed_form_inverse_OpenCV is batched, the output is (N, 4, 4))
+    cam_to_world_extrinsic = closed_form_inverse_se3(extrinsic[None])[0]
+
+    R_cam_to_world = cam_to_world_extrinsic[:3, :3]
+    t_cam_to_world = cam_to_world_extrinsic[:3, 3]
+
+    # Apply the rotation and translation to the camera coordinates
+    world_coords_points = np.dot(cam_coords_points, R_cam_to_world.T) + t_cam_to_world  # HxWx3, 3x3 -> HxWx3
+    # world_coords_points = np.einsum("ij,hwj->hwi", R_cam_to_world, cam_coords_points) + t_cam_to_world
+
+    return world_coords_points, cam_coords_points, point_mask
+
+
+def depth_to_cam_coords_points(depth_map: np.ndarray, intrinsic: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Convert a depth map to camera coordinates.
+
+    Args:
+        depth_map (np.ndarray): Depth map of shape (H, W).
+        intrinsic (np.ndarray): Camera intrinsic matrix of shape (3, 3).
+
+    Returns:
+        tuple[np.ndarray, np.ndarray]: Camera coordinates (H, W, 3)
+    """
+    H, W = depth_map.shape
+    assert intrinsic.shape == (3, 3), "Intrinsic matrix must be 3x3"
+    assert intrinsic[0, 1] == 0 and intrinsic[1, 0] == 0, "Intrinsic matrix must have zero skew"
+
+    # Intrinsic parameters
+    fu, fv = intrinsic[0, 0], intrinsic[1, 1]
+    cu, cv = intrinsic[0, 2], intrinsic[1, 2]
+
+    # Generate grid of pixel coordinates
+    u, v = np.meshgrid(np.arange(W), np.arange(H))
+
+    # Unproject to camera coordinates
+    x_cam = (u - cu) * depth_map / fu
+    y_cam = (v - cv) * depth_map / fv
+    z_cam = depth_map
+
+    # Stack to form camera coordinates
+    cam_coords = np.stack((x_cam, y_cam, z_cam), axis=-1).astype(np.float32)
+
+    return cam_coords
+
+
+def closed_form_inverse_se3(se3, R=None, T=None):
+    """
+    Compute the inverse of each 4x4 (or 3x4) SE3 matrix in a batch.
+
+    If `R` and `T` are provided, they must correspond to the rotation and translation
+    components of `se3`. Otherwise, they will be extracted from `se3`.
+
+    Args:
+        se3: Nx4x4 or Nx3x4 array or tensor of SE3 matrices.
+        R (optional): Nx3x3 array or tensor of rotation matrices.
+        T (optional): Nx3x1 array or tensor of translation vectors.
+
+    Returns:
+        Inverted SE3 matrices with the same type and device as `se3`.
+
+    Shapes:
+        se3: (N, 4, 4)
+        R: (N, 3, 3)
+        T: (N, 3, 1)
+    """
+    # Check if se3 is a numpy array or a torch tensor
+    is_numpy = isinstance(se3, np.ndarray)
+
+    # Validate shapes
+    if se3.shape[-2:] != (4, 4) and se3.shape[-2:] != (3, 4):
+        raise ValueError(f"se3 must be of shape (N,4,4), got {se3.shape}.")
+
+    # Extract R and T if not provided
+    if R is None:
+        R = se3[:, :3, :3]  # (N,3,3)
+    if T is None:
+        T = se3[:, :3, 3:]  # (N,3,1)
+
+    # Transpose R
+    if is_numpy:
+        # Compute the transpose of the rotation for NumPy
+        R_transposed = np.transpose(R, (0, 2, 1))
+        # -R^T t for NumPy
+        top_right = -np.matmul(R_transposed, T)
+        inverted_matrix = np.tile(np.eye(4), (len(R), 1, 1))
+    else:
+        R_transposed = R.transpose(1, 2)  # (N,3,3)
+        top_right = -torch.bmm(R_transposed, T)  # (N,3,1)
+        inverted_matrix = torch.eye(4, 4)[None].repeat(len(R), 1, 1)
+        inverted_matrix = inverted_matrix.to(R.dtype).to(R.device)
+
+    inverted_matrix[:, :3, :3] = R_transposed
+    inverted_matrix[:, :3, 3:] = top_right
+
+    return inverted_matrix
+
 def generate_mixed_geometries_in_memory(results, body_models_path="body_models/", fps=6, conf_thres=0.1):
     """
     Generate mixed geometries (scene point clouds + SMPL meshes) for visualization.
@@ -1338,24 +1504,21 @@ def generate_mixed_geometries_in_memory(results, body_models_path="body_models/"
         viz_scene_only_point_clouds: list of Open3D point clouds for scene-only (excluding human regions)
     """
     seq_name = results['seq_name']
-    point_map_original = results['point_map']  # [S, H, W, 3] - 3D points
-    extrinsics = results['extrinsics']  # [S, 3, 4]
-
-    # S, H, W, _ = point_map_original.shape
-    # R, t = extrinsics[:, :, :3], extrinsics[:, :, 3]           # [S, 3]
-    # points_world = point_map_original.view(S, -1, 3)   # [S, H*W, 3]
-    # # Apply transformation: X_cam = R X_world + t
-    # points_map_cam = torch.bmm(points_world, R.transpose(1, 2)) + t.unsqueeze(1)
-    # point_map_original = points_map_cam.view(S, H, W, 3)
-
-
+    depth = results['depth']  # [S, H, W] - depth map
     intrinsics = results['pred_intrinsics']  # [S, 3, 3]
+    extrinsics = results['extrinsics']  # [S, 3, 4]
+    identity_extrinsics = torch.eye(4).unsqueeze(0).expand(extrinsics.shape[0], -1, -1)[:, :3]  # [S, 4, 4]
+    
+    # Project depth map to 3D points in world coordinates using intrinsics and extrinsics
+    point_map_original = unproject_depth_map_to_point_map(depth, identity_extrinsics, intrinsics)
+    point_map_original = torch.from_numpy(point_map_original).float()  # [S, H, W, 3]
+    point_map = point_map_original # [S, H, W, 3]
+
     rgb_images = results['rgb_images']  # [S, 3, H, W]
     # [S, H, W, 1] - same fps as point_map
     depth_conf_original = results['depth_conf']
 
     rgb_images_original = rgb_images
-    point_map = point_map_original  # [S, H, W, 3]
     depth_conf = depth_conf_original  # [S, H, W, 1]
 
     # Create confidence mask for valid points - use lower threshold for denser point cloud
@@ -1384,13 +1547,11 @@ def generate_mixed_geometries_in_memory(results, body_models_path="body_models/"
     
     # Single human case
     pred_pose_cam_aa = results['pred_pose_aa']
-    pred_trans_world = results['pred_trans_world']
+    pred_trans_cam = results['pred_trans_cam']
     pred_betas = results['pred_betas']
 
     # Get vertices and joints for all frames using camera coordinates
-    vertices, joints = smpl_visualizer.get_batch_vertices(
-        pred_pose_cam_aa, pred_betas, pred_trans_world, "neutral"
-    )
+    vertices, joints = smpl_visualizer.get_batch_vertices(pred_pose_cam_aa, pred_betas, pred_trans_cam, "neutral")
     all_human_vertices.append(vertices)
     # all_human_joints.append(joints)
 
@@ -1443,8 +1604,7 @@ def generate_mixed_geometries_in_memory(results, body_models_path="body_models/"
         if len(valid_points) > 0:
             # Create complete point cloud
             complete_scene_pcd = o3d.geometry.PointCloud()
-            complete_scene_pcd.points = o3d.utility.Vector3dVector(
-                valid_points.cpu().numpy())
+            complete_scene_pcd.points = o3d.utility.Vector3dVector(valid_points.cpu().numpy())
 
             # Add colors from RGB image
             if i < len(original_rgb_for_coloring):
@@ -1458,20 +1618,15 @@ def generate_mixed_geometries_in_memory(results, body_models_path="body_models/"
                     
                     # Get colors for valid points
                     valid_colors = rgb_frame[conf_mask_frame]  # [N, 3]
-                    complete_scene_pcd.colors = o3d.utility.Vector3dVector(
-                        valid_colors)
+                    complete_scene_pcd.colors = o3d.utility.Vector3dVector(valid_colors)
                 else:
                     # Default gray color if RGB format is unexpected
-                    default_colors = np.tile(
-                        [0.7, 0.7, 0.7], (len(valid_points), 1))
-                    complete_scene_pcd.colors = o3d.utility.Vector3dVector(
-                        default_colors)
+                    default_colors = np.tile([0.7, 0.7, 0.7], (len(valid_points), 1))
+                    complete_scene_pcd.colors = o3d.utility.Vector3dVector(default_colors)
             else:
                 # Default gray color if no RGB available
-                default_colors = np.tile(
-                    [0.7, 0.7, 0.7], (len(valid_points), 1))
-                complete_scene_pcd.colors = o3d.utility.Vector3dVector(
-                    default_colors)
+                default_colors = np.tile([0.7, 0.7, 0.7], (len(valid_points), 1))
+                complete_scene_pcd.colors = o3d.utility.Vector3dVector(default_colors)
         else:
             # Empty point cloud
             complete_scene_pcd = o3d.geometry.PointCloud()
@@ -1481,8 +1636,7 @@ def generate_mixed_geometries_in_memory(results, body_models_path="body_models/"
         # Create scene-only point cloud (excluding human regions) if masks are available
         if human_masks_data is not None:
             # Combine all human masks for this frame
-            combined_human_mask = torch.zeros_like(
-                conf_mask_frame, dtype=torch.bool)
+            combined_human_mask = torch.zeros_like(conf_mask_frame, dtype=torch.bool)
             
             # Single human mask
             human_idx = 0
@@ -1492,10 +1646,8 @@ def generate_mixed_geometries_in_memory(results, body_models_path="body_models/"
                 if human_mask.shape != conf_mask_frame.shape:
                     human_mask_np = human_mask.cpu().numpy().astype(np.uint8)
                     target_h, target_w = conf_mask_frame.shape
-                    human_mask_resized = cv2.resize(
-                        human_mask_np, (target_w, target_h), interpolation=cv2.INTER_NEAREST)
-                    human_mask = torch.from_numpy(
-                        human_mask_resized.astype(bool))
+                    human_mask_resized = cv2.resize(human_mask_np, (target_w, target_h), interpolation=cv2.INTER_NEAREST)
+                    human_mask = torch.from_numpy(human_mask_resized.astype(bool))
                 combined_human_mask |= human_mask.bool().cpu()
 
             # Create scene-only mask (valid points AND NOT human regions)
@@ -1505,8 +1657,7 @@ def generate_mixed_geometries_in_memory(results, body_models_path="body_models/"
             if len(scene_only_points) > 0:
                 # Create scene-only point cloud
                 scene_only_pcd = o3d.geometry.PointCloud()
-                scene_only_pcd.points = o3d.utility.Vector3dVector(
-                    scene_only_points.cpu().numpy())
+                scene_only_pcd.points = o3d.utility.Vector3dVector(scene_only_points.cpu().numpy())
 
                 # Add colors from RGB image
                 if i < len(original_rgb_for_coloring):
@@ -1526,16 +1677,12 @@ def generate_mixed_geometries_in_memory(results, body_models_path="body_models/"
                             scene_only_colors)
                     else:
                         # Default gray color if RGB format is unexpected
-                        default_colors = np.tile(
-                            [0.7, 0.7, 0.7], (len(scene_only_points), 1))
-                        scene_only_pcd.colors = o3d.utility.Vector3dVector(
-                            default_colors)
+                        default_colors = np.tile([0.7, 0.7, 0.7], (len(scene_only_points), 1))
+                        scene_only_pcd.colors = o3d.utility.Vector3dVector(default_colors)
                 else:
                     # Default gray color if no RGB available
-                    default_colors = np.tile(
-                        [0.7, 0.7, 0.7], (len(scene_only_points), 1))
-                    scene_only_pcd.colors = o3d.utility.Vector3dVector(
-                        default_colors)
+                    default_colors = np.tile([0.7, 0.7, 0.7], (len(scene_only_points), 1))
+                    scene_only_pcd.colors = o3d.utility.Vector3dVector(default_colors)
             else:
                 # Empty scene-only point cloud
                 scene_only_pcd = o3d.geometry.PointCloud()
@@ -1597,30 +1744,27 @@ def generate_mixed_geometries_in_memory(results, body_models_path="body_models/"
         scene_pcd = viz_scene_point_clouds[i]
         if len(scene_pcd.points) > 0:
             points_world = np.asarray(scene_pcd.points)
-            # points_cam = np.asarray(scene_pcd.points)  # Camera coordinates
-            # # Transform to world coordinates
-            # points_world = np.dot(
-            #     points_cam, R_cam_to_world.T) + t_cam_to_world
+            points_cam = np.asarray(scene_pcd.points)  # Camera coordinates
+            # Transform to world coordinates
+            points_world = np.dot(points_cam, R_cam_to_world.T) + t_cam_to_world
             scene_pcd.points = o3d.utility.Vector3dVector(points_world)
 
         # Transform scene-only point cloud to world coordinates
         scene_only_pcd = viz_scene_only_point_clouds[i]
         if len(scene_only_pcd.points) > 0:
             points_world = np.asarray(scene_only_pcd.points)
-            # points_cam = np.asarray(scene_only_pcd.points)  # Camera coordinates
-            # # Transform to world coordinates
-            # points_world = np.dot(
-            #     points_cam, R_cam_to_world.T) + t_cam_to_world
+            points_cam = np.asarray(scene_only_pcd.points)  # Camera coordinates
+            # Transform to world coordinates
+            points_world = np.dot(points_cam, R_cam_to_world.T) + t_cam_to_world
             scene_only_pcd.points = o3d.utility.Vector3dVector(points_world)
 
         # Transform SMPL meshes to world coordinates
         for smpl_mesh in viz_smpl_meshes[i]:
             if len(smpl_mesh.vertices) > 0:
                 vertices_world = np.asarray(smpl_mesh.vertices)
-                # vertices_cam = np.asarray(smpl_mesh.vertices)  # Camera coordinates
+                vertices_cam = np.asarray(smpl_mesh.vertices)  # Camera coordinates
                 # # Transform to world coordinates
-                # vertices_world = np.dot(
-                #     vertices_cam, R_cam_to_world.T) + t_cam_to_world
+                vertices_world = np.dot(vertices_cam, R_cam_to_world.T) + t_cam_to_world
                 smpl_mesh.vertices = o3d.utility.Vector3dVector(vertices_world)
                 # Recompute normals after transformation
                 smpl_mesh.compute_vertex_normals()
@@ -1650,6 +1794,62 @@ def create_mp4_from_frames(frames, output_path, fps):
 
     video_writer.release()
 
+def extract_human_points_from_results(results):
+
+    depth = results['depth']  # [S, H, W] - depth map
+    intrinsics = results['pred_intrinsics']  # [S, 3, 3]
+    extrinsics = results['extrinsics']  # [S, 3, 4]
+    identity_extrinsics = torch.eye(4).unsqueeze(0).expand(extrinsics.shape[0], -1, -1)[:, :3]  # [S, 4, 4]
+    point_map = unproject_depth_map_to_point_map(depth, identity_extrinsics, intrinsics)  # [S, H, W, 3] - Camera coordinates
+    depth_conf = results['depth_conf']  # [S, H, W, 1]
+    human_masks = results['human_masks']  # [num_humans, S, H, W]
+    valid_points_world_list = []
+    for frame_idx in range(point_map.shape[0]):
+        # [H, W, 3] - Camera coordinates
+        frame_points = point_map[frame_idx]
+        frame_conf = depth_conf[frame_idx].squeeze(-1).numpy()  # [H, W]
+        # Get extrinsics for this frame
+        extr = extrinsics[frame_idx].numpy()  # [3, 4] or [4, 4]
+        if extr.shape[0] == 3:  # Convert [3, 4] to [4, 4]
+            extr = np.vstack([extr, [0, 0, 0, 1]])
+        # Convert camera coordinates to world coordinates
+        cam_to_world = closed_form_inverse_se3(extr[None])[0]  # [4, 4]
+        R_cam_to_world = cam_to_world[:3, :3]  # [3, 3]
+        t_cam_to_world = cam_to_world[:3, 3]   # [3]
+        # Transform all points to world coordinates
+        frame_points_world = np.dot(frame_points, R_cam_to_world.T) + t_cam_to_world  # [H, W, 3]
+        # Single human processing
+        target_h, target_w = frame_points.shape[0], frame_points.shape[1]
+        combined_human_mask = np.zeros((target_h, target_w), dtype=bool)
+        human_idx = 0
+        if frame_idx < human_masks.shape[1]:
+            combined_human_mask = human_masks[human_idx, frame_idx].cpu().numpy()
+        # Apply confidence threshold and human mask
+        valid_mask = (frame_conf > 0.05) & combined_human_mask.astype(bool)
+        valid_points_world = frame_points_world[valid_mask]
+        valid_points_world_list.append(valid_points_world)
+
+    return valid_points_world_list
+
+                # # Get colors from RGB image if available
+                # if rgb_images is not None and frame_idx < rgb_images.shape[0]:
+                #     rgb_image = rgb_images[frame_idx].permute(1, 2, 0).numpy()  # [H, W, 3], values in [0, 1]
+                #     # Get 2D coordinates of valid human points
+                #     valid_coords_2d = np.where(valid_mask)
+                #     y_coords, x_coords = valid_coords_2d
+                #     # Apply non-zero mask to get final coordinates
+                #     y_coords_final = y_coords[non_zero_mask]
+                #     x_coords_final = x_coords[non_zero_mask]
+                #     # Extract colors from RGB image
+                #     # [N, 3], values in [0, 1]
+                #     human_colors = rgb_image[y_coords_final, x_coords_final]
+                # else:
+                #     # Fallback to red color if RGB not available
+                #     human_colors = np.tile([0.8, 0.2, 0.2], (len(human_points_world), 1))
+
+                # human_pcd = o3d.geometry.PointCloud()
+                # human_pcd.points = o3d.utility.Vector3dVector(human_points_world)
+                # human_pcd.colors = o3d.utility.Vector3dVector(human_colors)
 
 def run_visualization(scene_point_clouds, smpl_meshes, smpl_points_for_camera, output_dir, seq_name, fps=6, rgb_images=None, human_boxes=None, chunk_size=30, results=None,  use_predicted_camera=True, scene_only_point_clouds=None, conf_thres=0.1):
     """
@@ -1681,35 +1881,24 @@ def run_visualization(scene_point_clouds, smpl_meshes, smpl_points_for_camera, o
     viz_folder = os.path.join(output_dir, seq_name, "visualization")
 
     # Type 1: Scene point clouds + human point clouds (renamed from complete)
-    scene_human_frames_folder = os.path.join(
-        viz_folder, "scene_human_frames")
+    scene_human_frames_folder = os.path.join(viz_folder, "scene_human_frames")
     scene_human_gifs_folder = os.path.join(viz_folder, "scene_human_gifs")
-    scene_human_video_path = os.path.join(
-        viz_folder, "scene_human_video.mp4")
-    scene_human_gif_path = os.path.join(
-        scene_human_gifs_folder, "scene_human_animation.gif")
-    scene_human_gif_mp4_path = os.path.join(
-        scene_human_gifs_folder, "scene_human_animation.mp4")
+    scene_human_video_path = os.path.join(viz_folder, "scene_human_video.mp4")
+    scene_human_gif_path = os.path.join(scene_human_gifs_folder, "scene_human_animation.gif")
+    scene_human_gif_mp4_path = os.path.join(scene_human_gifs_folder, "scene_human_animation.mp4")
 
     # Type 2: Scene point clouds + SMPL meshes (renamed from scene_only)
-    scene_smpl_frames_folder = os.path.join(
-        viz_folder, "scene_smpl_frames")
-    scene_smpl_gifs_folder = os.path.join(
-        viz_folder, "scene_smpl_gifs")
-    scene_smpl_video_path = os.path.join(
-        viz_folder, "scene_smpl_video.mp4")
-    scene_smpl_gif_path = os.path.join(
-        scene_smpl_gifs_folder, "scene_smpl_animation.gif")
-    scene_smpl_gif_mp4_path = os.path.join(
-        scene_smpl_gifs_folder, "scene_smpl_animation.mp4")
+    scene_smpl_frames_folder = os.path.join(viz_folder, "scene_smpl_frames")
+    scene_smpl_gifs_folder = os.path.join(viz_folder, "scene_smpl_gifs")
+    scene_smpl_video_path = os.path.join(viz_folder, "scene_smpl_video.mp4")
+    scene_smpl_gif_path = os.path.join(scene_smpl_gifs_folder, "scene_smpl_animation.gif")
+    scene_smpl_gif_mp4_path = os.path.join(scene_smpl_gifs_folder, "scene_smpl_animation.mp4")
 
     # Common folders
     bbox_frames_folder = os.path.join(viz_folder, "bbox_frames")
     input_frames_folder = os.path.join(viz_folder, "input_frames")
-    input_gif_path = os.path.join(
-        viz_folder, "input_frames_animation.gif")
-    input_gif_mp4_path = os.path.join(
-        viz_folder, "input_frames_animation.mp4")
+    input_gif_path = os.path.join(viz_folder, "input_frames_animation.gif")
+    input_gif_mp4_path = os.path.join(viz_folder, "input_frames_animation.mp4")
 
     # Create all directories
     os.makedirs(scene_human_frames_folder, exist_ok=True)
@@ -1772,8 +1961,7 @@ def run_visualization(scene_point_clouds, smpl_meshes, smpl_points_for_camera, o
             center = np.mean(all_smpl_points, axis=0)
             # Ensure center is a 3D vector
             if center.shape[0] != 3:
-                print(
-                    f"Warning: Invalid center shape {center.shape}, using default [0, 0, 0]")
+                print(f"Warning: Invalid center shape {center.shape}, using default [0, 0, 0]")
                 fixed_target = np.array([0.0, 0.0, 0.0], dtype=np.float32)
             else:
                 fixed_target = center.astype(np.float32)
@@ -1788,11 +1976,9 @@ def run_visualization(scene_point_clouds, smpl_meshes, smpl_points_for_camera, o
                 angle_rad = np.radians(FIXED_ANGLE)
                 camera_x = center[0] + camera_distance * np.cos(angle_rad)
                 camera_z = center[2] + camera_distance * np.sin(angle_rad)
-                camera_y = center[1] + bbox_size * \
-                    CAMERA_HEIGHT_OFFSET_MULTIPLIER
+                camera_y = center[1] + bbox_size * CAMERA_HEIGHT_OFFSET_MULTIPLIER
 
-                fixed_camera_pos = np.array(
-                    [camera_x, camera_y, camera_z], dtype=np.float32)
+                fixed_camera_pos = np.array([camera_x, camera_y, camera_z], dtype=np.float32)
         else:
             fixed_target = np.array([0.0, 0.0, 0.0], dtype=np.float32)
             if not use_predicted_camera:
@@ -1879,18 +2065,15 @@ def run_visualization(scene_point_clouds, smpl_meshes, smpl_points_for_camera, o
                 # Clamp FOV to reasonable range
                 fov_y_deg = np.clip(fov_y_deg, 10, 120)
 
-                render.scene.camera.set_projection(fov_y_deg, RENDER_WIDTH/RENDER_HEIGHT, 0.1, 100.0,
-                                                   o3d.visualization.rendering.Camera.FovType.Vertical)
+                render.scene.camera.set_projection(fov_y_deg, RENDER_WIDTH/RENDER_HEIGHT, 0.1, 100.0, o3d.visualization.rendering.Camera.FovType.Vertical)
 
         else:
             # Use fixed camera
             up_vector = np.array([0.0, 1.0, 0.0], dtype=np.float32)
-            render.scene.camera.look_at(
-                fixed_target, fixed_camera_pos, up_vector)
+            render.scene.camera.look_at(fixed_target, fixed_camera_pos, up_vector)
 
             # Reset to default FOV for fixed camera
-            render.scene.camera.set_projection(default_fov, RENDER_WIDTH/RENDER_HEIGHT, 0.1, 100.0,
-                                               o3d.visualization.rendering.Camera.FovType.Vertical)
+            render.scene.camera.set_projection(default_fov, RENDER_WIDTH/RENDER_HEIGHT, 0.1, 100.0, o3d.visualization.rendering.Camera.FovType.Vertical)
 
         # === Type 1: Complete point clouds (scene + human points from mask) ===
         render.scene.clear_geometry()
@@ -1906,10 +2089,15 @@ def run_visualization(scene_point_clouds, smpl_meshes, smpl_points_for_camera, o
         # Add human point clouds (extracted from complete point cloud using masks)
         if results and 'human_masks' in results and 'point_map' in results and 'rgb_images' in results:
             human_masks_data = results['human_masks']  # [num_humans, S, H, W]
-            point_map = results['point_map']  # [S, H, W, 3]
             rgb_images = results['rgb_images']  # [S, 3, H, W]
             depth_conf = results['depth_conf']  # [S, H, W, 1]
             extrinsics = results['extrinsics']  # [S, 3, 4] or [S, 4, 4]
+
+            depth = results['depth']  # [S, H, W] - depth map
+            intrinsics = results['pred_intrinsics']  # [S, 3, 3]
+            identity_extrinsics = torch.eye(4).unsqueeze(0).expand(extrinsics.shape[0], -1, -1)[:, :3]  # [S, 4, 4]
+            point_map = unproject_depth_map_to_point_map(depth, identity_extrinsics, intrinsics)  # [S, H, W, 3] - Camera coordinates
+            point_map = torch.from_numpy(point_map).float()
 
             if i < point_map.shape[0] and i < human_masks_data.shape[1]:
                 # Get current frame data

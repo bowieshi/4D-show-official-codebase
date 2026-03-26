@@ -1277,6 +1277,130 @@ camera_head.pose_branch.fc1.weight                           (1024, 2048)       
 camera_head.pose_branch.fc1.bias                             (1024,)              1024
 camera_head.pose_branch.fc2.weight                           (9, 1024)            9216
 camera_head.pose_branch.fc2.bias                             (9,)                 9
+point_head.norm.weight                                       (2048,)              2048
+point_head.norm.bias                                         (2048,)              2048
+point_head.projects.0.weight                                 (256, 2048, 1, 1)    524288
+point_head.projects.0.bias                                   (256,)               256
+point_head.projects.1.weight                                 (512, 2048, 1, 1)    1048576
+point_head.projects.1.bias                                   (512,)               512
+point_head.projects.2.weight                                 (1024, 2048, 1, 1)   2097152
+point_head.projects.2.bias                                   (1024,)              1024
+point_head.projects.3.weight                                 (1024, 2048, 1, 1)   2097152
+point_head.projects.3.bias                                   (1024,)              1024
+point_head.resize_layers.0.weight                            (256, 256, 4, 4)     1048576
+point_head.resize_layers.0.bias                              (256,)               256
+point_head.resize_layers.1.weight                            (512, 512, 2, 2)     1048576
+point_head.resize_layers.1.bias                              (512,)               512
+point_head.resize_layers.3.weight                            (1024, 1024, 3, 3)   9437184
+point_head.resize_layers.3.bias                              (1024,)              1024
+point_head.scratch.layer1_rn.weight                          (256, 256, 3, 3)     589824
+point_head.scratch.layer2_rn.weight                          (256, 512, 3, 3)     1179648
+point_head.scratch.layer3_rn.weight                          (256, 1024, 3, 3)    2359296
+point_head.scratch.layer4_rn.weight                          (256, 1024, 3, 3)    2359296
+point_head.scratch.refinenet1.out_conv.weight                (256, 256, 1, 1)     65536
+point_head.scratch.refinenet1.out_conv.bias                  (256,)               256
+point_head.scratch.refinenet1.resConfUnit1.conv1.weight      (256, 256, 3, 3)     589824
+point_head.scratch.refinenet1.resConfUnit1.conv1.bias        (256,)               256
+point_head.scratch.refinenet1.resConfUnit1.conv2.weight      (256, 256, 3, 3)     589824
+point_head.scratch.refinenet1.resConfUnit1.conv2.bias        (256,)               256
+point_head.scratch.refinenet1.resConfUnit2.conv1.weight      (256, 256, 3, 3)     589824
+point_head.scratch.refinenet1.resConfUnit2.conv1.bias        (256,)               256
+point_head.scratch.refinenet1.resConfUnit2.conv2.weight      (256, 256, 3, 3)     589824
+point_head.scratch.refinenet1.resConfUnit2.conv2.bias        (256,)               256
+point_head.scratch.refinenet2.out_conv.weight                (256, 256, 1, 1)     65536
+point_head.scratch.refinenet2.out_conv.bias                  (256,)               256
+point_head.scratch.refinenet2.resConfUnit1.conv1.weight      (256, 256, 3, 3)     589824
+point_head.scratch.refinenet2.resConfUnit1.conv1.bias        (256,)               256
+point_head.scratch.refinenet2.resConfUnit1.conv2.weight      (256, 256, 3, 3)     589824
+point_head.scratch.refinenet2.resConfUnit1.conv2.bias        (256,)               256
+point_head.scratch.refinenet2.resConfUnit2.conv1.weight      (256, 256, 3, 3)     589824
+point_head.scratch.refinenet2.resConfUnit2.conv1.bias        (256,)               256
+point_head.scratch.refinenet2.resConfUnit2.conv2.weight      (256, 256, 3, 3)     589824
+point_head.scratch.refinenet2.resConfUnit2.conv2.bias        (256,)               256
+point_head.scratch.refinenet3.out_conv.weight                (256, 256, 1, 1)     65536
+point_head.scratch.refinenet3.out_conv.bias                  (256,)               256
+point_head.scratch.refinenet3.resConfUnit1.conv1.weight      (256, 256, 3, 3)     589824
+point_head.scratch.refinenet3.resConfUnit1.conv1.bias        (256,)               256
+point_head.scratch.refinenet3.resConfUnit1.conv2.weight      (256, 256, 3, 3)     589824
+point_head.scratch.refinenet3.resConfUnit1.conv2.bias        (256,)               256
+point_head.scratch.refinenet3.resConfUnit2.conv1.weight      (256, 256, 3, 3)     589824
+point_head.scratch.refinenet3.resConfUnit2.conv1.bias        (256,)               256
+point_head.scratch.refinenet3.resConfUnit2.conv2.weight      (256, 256, 3, 3)     589824
+point_head.scratch.refinenet3.resConfUnit2.conv2.bias        (256,)               256
+point_head.scratch.refinenet4.out_conv.weight                (256, 256, 1, 1)     65536
+point_head.scratch.refinenet4.out_conv.bias                  (256,)               256
+point_head.scratch.refinenet4.resConfUnit2.conv1.weight      (256, 256, 3, 3)     589824
+point_head.scratch.refinenet4.resConfUnit2.conv1.bias        (256,)               256
+point_head.scratch.refinenet4.resConfUnit2.conv2.weight      (256, 256, 3, 3)     589824
+point_head.scratch.refinenet4.resConfUnit2.conv2.bias        (256,)               256
+point_head.scratch.output_conv1.weight                       (128, 256, 3, 3)     294912
+point_head.scratch.output_conv1.bias                         (128,)               128
+point_head.scratch.output_conv2.0.weight                     (32, 128, 3, 3)      36864
+point_head.scratch.output_conv2.0.bias                       (32,)                32
+point_head.scratch.output_conv2.2.weight                     (4, 32, 1, 1)        128
+point_head.scratch.output_conv2.2.bias                       (4,)                 4
+depth_head.norm.weight                                       (2048,)              2048
+depth_head.norm.bias                                         (2048,)              2048
+depth_head.projects.0.weight                                 (256, 2048, 1, 1)    524288
+depth_head.projects.0.bias                                   (256,)               256
+depth_head.projects.1.weight                                 (512, 2048, 1, 1)    1048576
+depth_head.projects.1.bias                                   (512,)               512
+depth_head.projects.2.weight                                 (1024, 2048, 1, 1)   2097152
+depth_head.projects.2.bias                                   (1024,)              1024
+depth_head.projects.3.weight                                 (1024, 2048, 1, 1)   2097152
+depth_head.projects.3.bias                                   (1024,)              1024
+depth_head.resize_layers.0.weight                            (256, 256, 4, 4)     1048576
+depth_head.resize_layers.0.bias                              (256,)               256
+depth_head.resize_layers.1.weight                            (512, 512, 2, 2)     1048576
+depth_head.resize_layers.1.bias                              (512,)               512
+depth_head.resize_layers.3.weight                            (1024, 1024, 3, 3)   9437184
+depth_head.resize_layers.3.bias                              (1024,)              1024
+depth_head.scratch.layer1_rn.weight                          (256, 256, 3, 3)     589824
+depth_head.scratch.layer2_rn.weight                          (256, 512, 3, 3)     1179648
+depth_head.scratch.layer3_rn.weight                          (256, 1024, 3, 3)    2359296
+depth_head.scratch.layer4_rn.weight                          (256, 1024, 3, 3)    2359296
+depth_head.scratch.refinenet1.out_conv.weight                (256, 256, 1, 1)     65536
+depth_head.scratch.refinenet1.out_conv.bias                  (256,)               256
+depth_head.scratch.refinenet1.resConfUnit1.conv1.weight      (256, 256, 3, 3)     589824
+depth_head.scratch.refinenet1.resConfUnit1.conv1.bias        (256,)               256
+depth_head.scratch.refinenet1.resConfUnit1.conv2.weight      (256, 256, 3, 3)     589824
+depth_head.scratch.refinenet1.resConfUnit1.conv2.bias        (256,)               256
+depth_head.scratch.refinenet1.resConfUnit2.conv1.weight      (256, 256, 3, 3)     589824
+depth_head.scratch.refinenet1.resConfUnit2.conv1.bias        (256,)               256
+depth_head.scratch.refinenet1.resConfUnit2.conv2.weight      (256, 256, 3, 3)     589824
+depth_head.scratch.refinenet1.resConfUnit2.conv2.bias        (256,)               256
+depth_head.scratch.refinenet2.out_conv.weight                (256, 256, 1, 1)     65536
+depth_head.scratch.refinenet2.out_conv.bias                  (256,)               256
+depth_head.scratch.refinenet2.resConfUnit1.conv1.weight      (256, 256, 3, 3)     589824
+depth_head.scratch.refinenet2.resConfUnit1.conv1.bias        (256,)               256
+depth_head.scratch.refinenet2.resConfUnit1.conv2.weight      (256, 256, 3, 3)     589824
+depth_head.scratch.refinenet2.resConfUnit1.conv2.bias        (256,)               256
+depth_head.scratch.refinenet2.resConfUnit2.conv1.weight      (256, 256, 3, 3)     589824
+depth_head.scratch.refinenet2.resConfUnit2.conv1.bias        (256,)               256
+depth_head.scratch.refinenet2.resConfUnit2.conv2.weight      (256, 256, 3, 3)     589824
+depth_head.scratch.refinenet2.resConfUnit2.conv2.bias        (256,)               256
+depth_head.scratch.refinenet3.out_conv.weight                (256, 256, 1, 1)     65536
+depth_head.scratch.refinenet3.out_conv.bias                  (256,)               256
+depth_head.scratch.refinenet3.resConfUnit1.conv1.weight      (256, 256, 3, 3)     589824
+depth_head.scratch.refinenet3.resConfUnit1.conv1.bias        (256,)               256
+depth_head.scratch.refinenet3.resConfUnit1.conv2.weight      (256, 256, 3, 3)     589824
+depth_head.scratch.refinenet3.resConfUnit1.conv2.bias        (256,)               256
+depth_head.scratch.refinenet3.resConfUnit2.conv1.weight      (256, 256, 3, 3)     589824
+depth_head.scratch.refinenet3.resConfUnit2.conv1.bias        (256,)               256
+depth_head.scratch.refinenet3.resConfUnit2.conv2.weight      (256, 256, 3, 3)     589824
+depth_head.scratch.refinenet3.resConfUnit2.conv2.bias        (256,)               256
+depth_head.scratch.refinenet4.out_conv.weight                (256, 256, 1, 1)     65536
+depth_head.scratch.refinenet4.out_conv.bias                  (256,)               256
+depth_head.scratch.refinenet4.resConfUnit2.conv1.weight      (256, 256, 3, 3)     589824
+depth_head.scratch.refinenet4.resConfUnit2.conv1.bias        (256,)               256
+depth_head.scratch.refinenet4.resConfUnit2.conv2.weight      (256, 256, 3, 3)     589824
+depth_head.scratch.refinenet4.resConfUnit2.conv2.bias        (256,)               256
+depth_head.scratch.output_conv1.weight                       (128, 256, 3, 3)     294912
+depth_head.scratch.output_conv1.bias                         (128,)               128
+depth_head.scratch.output_conv2.0.weight                     (32, 128, 3, 3)      36864
+depth_head.scratch.output_conv2.0.bias                       (32,)                32
+depth_head.scratch.output_conv2.2.weight                     (2, 32, 1, 1)        64
+depth_head.scratch.output_conv2.2.bias                       (2,)                 2
 prompt_encoder.point_embeddings.0.weight                     (1, 1024)            1024
 prompt_encoder.point_embeddings.1.weight                     (1, 1024)            1024
 prompt_encoder.not_embeddings.weight                         (1, 1024)            1024
@@ -1291,6 +1415,10 @@ prompt_encoder.mask_downscaling.4.bias                       (16,)              
 prompt_encoder.mask_downscaling.6.weight                     (1024, 16, 1, 1)     16384
 prompt_encoder.mask_downscaling.6.bias                       (1024,)              1024
 prompt_encoder.no_mask_embed.weight                          (1, 1024)            1024
+smpl_decoder.depth_head.layers.0.weight                      (1024, 1024)         1048576
+smpl_decoder.depth_head.layers.0.bias                        (1024,)              1024
+smpl_decoder.depth_head.layers.1.weight                      (1, 1024)            1024
+smpl_decoder.depth_head.layers.1.bias                        (1,)                 1
 image_encoder.backbone.encoder.cls_token                     (1, 1, 1024)         1024
 image_encoder.backbone.encoder.pos_embed                     (1, 1370, 1024)      1402880
 image_encoder.backbone.encoder.mask_token                    (1, 1024)            1024

@@ -9,6 +9,7 @@ from hmr4d.utils.pylogger import Log
 
 from hmr4d.utils.eval.eval_utils import (
     compute_camcoord_metrics,
+    compute_camcoord_human_scene_synchronize_metrics, 
     compute_global_metrics,
     compute_camcoord_perjoint_metrics,
     first_align_joints,
@@ -184,14 +185,18 @@ class EMDBMetricMocap(pl.Callback):
 
             batch_eval = {
                 "pred_j3d": pred_c_j3d,
-                "target_j3d": target_c_j3d,
+                "target_j3d": target_c_j3d[:30],
                 "pred_verts": pred_c_verts,
-                "target_verts": target_c_verts,
+                "target_verts": target_c_verts[:30],
             }
             camcoord_metrics = compute_camcoord_metrics(batch_eval, mask=mask)
+            human_scene_synchronize_metric = compute_camcoord_human_scene_synchronize_metrics(batch_eval, faces=self.smplx.get_faces(), valid_human_points_cam_list=outputs["valid_human_points_cam_list"], mask=mask)
             for k in camcoord_metrics:
                 self.metric_aggregator[k][vid] = as_np_array(camcoord_metrics[k])
                 print("[Seq Metric] ", k, camcoord_metrics[k].mean().item(), " for ", vid)
+            for k in human_scene_synchronize_metric:
+                self.metric_aggregator[k][vid] = as_np_array(human_scene_synchronize_metric[k])
+                print("[Seq Metric] ", k, human_scene_synchronize_metric[k].mean().item(), " for ", vid)
 
         elif self.target_dataset_id == "EMDB_2":  # global metrics
             # 2. global (align-y axis)
@@ -204,15 +209,15 @@ class EMDBMetricMocap(pl.Callback):
 
             batch_eval = {
                 "pred_j3d_glob": pred_ay_j3d,
-                "target_j3d_glob": target_w_j3d,
+                "target_j3d_glob": target_w_j3d[:30],
                 "pred_verts_glob": pred_ay_verts,
-                "target_verts_glob": target_w_verts,
+                "target_verts_glob": target_w_verts[:30],
             }
             global_metrics = compute_global_metrics(batch_eval, mask=mask)
             self._save_emdb2_root_traj_debug_plot(
                 vid=vid,
                 pred_j3d_glob=pred_ay_j3d,
-                target_j3d_glob=target_w_j3d,
+                target_j3d_glob=target_w_j3d[:30],
                 mask=mask,
             )
             for k in global_metrics:

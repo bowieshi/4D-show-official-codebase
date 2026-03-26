@@ -14,7 +14,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from typing import Dict, List, Tuple, Type
+from typing import Dict, List, Optional, Tuple, Type, Union
 
 from .common import LayerNorm2d
 from .twoway_transformer_phmr import Attention
@@ -66,7 +66,7 @@ class SMPLDecoder(nn.Module):
     def forward(
         self,
         cam_int: torch.Tensor,
-        geometry_embeddings_list: torch.Tensor,
+        geometry_embeddings_list: Optional[Union[torch.Tensor, List[torch.Tensor], Tuple[torch.Tensor, ...]]],
         image_embeddings: torch.Tensor,
         image_pe: torch.Tensor,
         sparse_prompt_embeddings: torch.Tensor,
@@ -124,7 +124,7 @@ class SMPLDecoder(nn.Module):
                 tokens,
                 crossperson=crossperson,
                 use_geometry_attention=False,
-                disable_image_attn_token_indices=(2, 3),
+                disable_image_attn_token_indices=(3,),
                 return_attn=True,
             )
             self._save_attention_heatmaps(attn_outputs, attn_output_dir)
@@ -136,7 +136,7 @@ class SMPLDecoder(nn.Module):
                 tokens,
                 crossperson=crossperson,
                 use_geometry_attention=False,
-                disable_image_attn_token_indices=(2, 3),
+                disable_image_attn_token_indices=(3,),
             )
         smpl_token, loc_token, scale_token, geometry_token = hs[:, :4, :].permute(1, 0, 2)
 
@@ -157,7 +157,7 @@ class SMPLDecoder(nn.Module):
 
     def _encode_geometry_token(
         self,
-        geometry_embeddings_list: torch.Tensor,
+        geometry_embeddings_list: Optional[Union[torch.Tensor, List[torch.Tensor], Tuple[torch.Tensor, ...]]],
         batch_size: int,
         device: torch.device,
         dtype: torch.dtype,
@@ -166,12 +166,14 @@ class SMPLDecoder(nn.Module):
         geometry_token = self.geometry_token.weight.unsqueeze(0).expand(batch_size, -1, -1).to(device=device, dtype=dtype)
         geometry_token_attn_maps: List[torch.Tensor] = []
 
-        if geometry_embeddings_list is None or len(geometry_embeddings_list) == 0:
+        normalized_geometry_embeddings = self._normalize_geometry_embeddings(geometry_embeddings_list)
+
+        if len(normalized_geometry_embeddings) == 0:
             if return_attn:
                 return geometry_token, geometry_token_attn_maps
             return geometry_token
 
-        for geometry_embeddings in geometry_embeddings_list[:4]:
+        for geometry_embeddings in normalized_geometry_embeddings[:4]:
             if geometry_embeddings is None:
                 continue
 
@@ -186,6 +188,12 @@ class SMPLDecoder(nn.Module):
                 geometry_tokens = geometry_embeddings.flatten(2).permute(0, 2, 1)
             else:
                 continue
+
+            if geometry_tokens.shape[0] != batch_size:
+                if geometry_tokens.shape[0] == 1:
+                    geometry_tokens = geometry_tokens.expand(batch_size, -1, -1)
+                else:
+                    continue
 
             geometry_tokens = geometry_tokens.to(device=device, dtype=dtype)
             if return_attn:
@@ -204,6 +212,35 @@ class SMPLDecoder(nn.Module):
         if return_attn:
             return geometry_token, geometry_token_attn_maps
         return geometry_token
+
+    @staticmethod
+    def _normalize_geometry_embeddings(
+        geometry_embeddings_list: Optional[Union[torch.Tensor, List[torch.Tensor], Tuple[torch.Tensor, ...]]]
+    ) -> List[torch.Tensor]:
+        if geometry_embeddings_list is None:
+            return []
+
+        if torch.is_tensor(geometry_embeddings_list):
+            if geometry_embeddings_list.dim() == 5:
+                b, s = geometry_embeddings_list.shape[:2]
+                return [geometry_embeddings_list.reshape(b * s, *geometry_embeddings_list.shape[2:])]
+            if geometry_embeddings_list.dim() == 4:
+                return [geometry_embeddings_list]
+            return []
+
+        normalized_geometry_embeddings: List[torch.Tensor] = []
+        for geometry_embeddings in geometry_embeddings_list:
+            if geometry_embeddings is None or not torch.is_tensor(geometry_embeddings):
+                continue
+            if geometry_embeddings.dim() == 5:
+                b, s = geometry_embeddings.shape[:2]
+                normalized_geometry_embeddings.append(
+                    geometry_embeddings.reshape(b * s, *geometry_embeddings.shape[2:])
+                )
+            elif geometry_embeddings.dim() == 4:
+                normalized_geometry_embeddings.append(geometry_embeddings)
+
+        return normalized_geometry_embeddings
 
     def _save_geometry_token_attention_heatmaps(
         self,

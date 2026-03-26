@@ -56,6 +56,192 @@ def compute_camcoord_metrics(batch, pelvis_idxs=[1, 2], fps=30, mask=None):
     return camcoord_metrics
 
 
+def chamfer_distance(p1, p2):
+    """
+    p1: (N, 3)
+    p2: (M, 3)
+    """
+    if p1.shape[0] == 0 or p2.shape[0] == 0:
+        return torch.tensor(0.0, device=p1.device)
+    dist = torch.cdist(p1, p2)  # (N, M)
+    cd = dist.min(dim=1)[0].mean() + dist.min(dim=0)[0].mean()
+    return cd
+
+
+def _flatten_valid_camera_points(points):
+    """Convert camera-frame points to shape (N, 3) and filter invalid rows."""
+    pts = torch.as_tensor(points, dtype=torch.float32)
+    if pts.numel() == 0:
+        return torch.empty((0, 3), dtype=torch.float32)
+
+    if pts.ndim == 3 and pts.shape[-1] == 3:
+        pts = pts.reshape(-1, 3)
+    elif pts.ndim != 2 or pts.shape[-1] != 3:
+        raise ValueError(f"Expected (..., 3) points, got shape: {tuple(pts.shape)}")
+
+    valid = torch.isfinite(pts).all(dim=-1)
+    non_zero = pts.abs().sum(dim=-1) > 0
+    in_front = pts[:, 2] > 0
+    return pts[valid & non_zero & in_front]
+
+
+@torch.no_grad()
+def render_visible_vertices_in_camera_frame(
+    vertices,
+    faces=None,
+    azimuth_bins=720,
+    elevation_bins=360,
+    eps=1e-8,
+    return_maps=False,
+):
+    """
+    Render visible vertices from camera origin (camera frame) using spherical z-buffering.
+
+    Args:
+        vertices: (V, 3) camera-frame vertices.
+        faces: optional (F, 3), only used to expand visibility to adjacent triangle vertices.
+        azimuth_bins: number of horizontal bins.
+        elevation_bins: number of vertical bins.
+        eps: numerical stability epsilon.
+        return_maps: if True, also return depth/index maps in spherical camera frame.
+
+    Returns:
+        dict with:
+            "visible_vertices": (Nv, 3)
+            "visible_mask": (V,) bool
+            "visible_indices": (Nv,)
+            optional "depth_map": (elevation_bins, azimuth_bins)
+            optional "vertex_index_map": (elevation_bins, azimuth_bins)
+    """
+    verts = torch.as_tensor(vertices, dtype=torch.float32)
+    if verts.ndim != 2 or verts.shape[-1] != 3:
+        raise ValueError(f"Expected vertices shape (V, 3), got {tuple(verts.shape)}")
+
+    finite = torch.isfinite(verts).all(dim=-1)
+    in_front = verts[:, 2] > 0
+    valid_mask = finite & in_front
+
+    visible_mask = torch.zeros(verts.shape[0], dtype=torch.bool)
+    if valid_mask.sum() == 0:
+        ret = {
+            "visible_vertices": verts[visible_mask],
+            "visible_mask": visible_mask,
+            "visible_indices": torch.where(visible_mask)[0],
+        }
+        if return_maps:
+            ret["depth_map"] = torch.full((elevation_bins, azimuth_bins), torch.inf, dtype=torch.float32)
+            ret["vertex_index_map"] = torch.full((elevation_bins, azimuth_bins), -1, dtype=torch.long)
+        return ret
+
+    valid_indices = torch.where(valid_mask)[0]
+    valid_verts = verts[valid_mask]
+
+    depth = valid_verts.norm(dim=-1)
+    dirs = valid_verts / (depth[:, None] + eps)
+
+    az = torch.atan2(dirs[:, 0], dirs[:, 2])
+    el = torch.atan2(dirs[:, 1], torch.sqrt(dirs[:, 0] ** 2 + dirs[:, 2] ** 2) + eps)
+
+    az_bin = ((az + np.pi) / (2.0 * np.pi) * azimuth_bins).floor().long().clamp(0, azimuth_bins - 1)
+    el_bin = ((el + np.pi / 2.0) / np.pi * elevation_bins).floor().long().clamp(0, elevation_bins - 1)
+    key = az_bin * elevation_bins + el_bin
+
+    order = torch.argsort(depth, descending=False)
+    key_sorted = key[order]
+    is_first = torch.ones_like(key_sorted, dtype=torch.bool)
+    is_first[1:] = key_sorted[1:] != key_sorted[:-1]
+    keep = order[is_first]
+
+    visible_indices = valid_indices[keep]
+    visible_mask[visible_indices] = True
+
+    if faces is not None:
+        faces_tensor = torch.as_tensor(faces, dtype=torch.long)
+        face_hit = visible_mask[faces_tensor].any(dim=-1)
+        if face_hit.any():
+            expanded = torch.unique(faces_tensor[face_hit].reshape(-1))
+            visible_mask[expanded] = True
+
+    ret = {
+        "visible_vertices": verts[visible_mask],
+        "visible_mask": visible_mask,
+        "visible_indices": torch.where(visible_mask)[0],
+    }
+
+    if return_maps:
+        depth_map = torch.full((elevation_bins, azimuth_bins), torch.inf, dtype=torch.float32)
+        vertex_index_map = torch.full((elevation_bins, azimuth_bins), -1, dtype=torch.long)
+        depth_map[el_bin[keep], az_bin[keep]] = depth[keep]
+        vertex_index_map[el_bin[keep], az_bin[keep]] = valid_indices[keep]
+        ret["depth_map"] = depth_map
+        ret["vertex_index_map"] = vertex_index_map
+
+    return ret
+
+@torch.no_grad()
+def compute_camcoord_human_scene_synchronize_metrics(
+    batch,
+    faces,
+    valid_human_points_cam_list,
+    mask=None,
+    azimuth_bins=720,
+    elevation_bins=360,
+):
+    """
+    Compute frame-wise chamfer distance between visible predicted vertices and valid human camera-frame points.
+
+    Args:
+        batch: contains "pred_verts" in camera coordinates with shape (N, V, 3)
+        faces: mesh faces (F, 3)
+        valid_human_points_cam_list: list/array/tensor with per-frame points (..., 3)
+        mask: optional frame-validity mask
+    Returns:
+        np.ndarray: (N_valid,) frame-wise chamfer distance
+    """
+    verts = batch["pred_verts"].cpu()  # (N, V, 3)
+
+    if mask is not None:
+        mask = mask.cpu().bool()
+        verts = verts[mask].clone()
+        if torch.is_tensor(valid_human_points_cam_list):
+            valid_human_points_cam_list = valid_human_points_cam_list[mask]
+        else:
+            valid_human_points_cam_list = [p for p, m in zip(valid_human_points_cam_list, mask.tolist()) if m]
+
+    if torch.is_tensor(valid_human_points_cam_list):
+        if valid_human_points_cam_list.ndim == 4:
+            points_per_frame = [valid_human_points_cam_list[i] for i in range(valid_human_points_cam_list.shape[0])]
+        elif valid_human_points_cam_list.ndim == 3:
+            points_per_frame = [valid_human_points_cam_list[i] for i in range(valid_human_points_cam_list.shape[0])]
+        else:
+            raise ValueError(f"Unsupported tensor shape for valid_human_points_cam_list: {tuple(valid_human_points_cam_list.shape)}")
+    else:
+        points_per_frame = list(valid_human_points_cam_list)
+
+    assert len(points_per_frame) == verts.shape[0], (f"Mismatched frame count: verts={verts.shape[0]}, points={len(points_per_frame)}")
+
+    frame_cd = []
+    for i in range(verts.shape[0]):
+        render_ret = render_visible_vertices_in_camera_frame(
+            verts[i],
+            faces=faces,
+            azimuth_bins=azimuth_bins,
+            elevation_bins=elevation_bins,
+            return_maps=False,
+        )
+        visible_human_verts = render_ret["visible_vertices"]
+        target_points = _flatten_valid_camera_points(points_per_frame[i])
+
+        if visible_human_verts.shape[0] == 0 or target_points.shape[0] == 0:
+            frame_cd.append(torch.tensor(0.0, dtype=torch.float32))
+            continue
+
+        cd = chamfer_distance(visible_human_verts, target_points)
+        frame_cd.append(cd)
+
+    return torch.stack(frame_cd, dim=0).cpu().numpy()
+
+
 @torch.no_grad()
 def compute_global_metrics(batch, mask=None):
     """Follow WHAM, the input has skipped invalid frames

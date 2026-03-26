@@ -151,6 +151,28 @@ class MultitaskLoss(torch.nn.Module):
             total_loss = total_loss + mask_depth_loss
             loss_dict.update(mask_depth_loss_dict)
         
+        # if "depth_mask_crop" in predictions:
+        #     mask_depth_crop_loss_dict = compute_depth_mask_crop_loss(predictions, batch, **self.mask_supervision)
+        #     mask_depth_crop_loss = mask_depth_crop_loss_dict["loss_reg_depth_mask_crop"] + mask_depth_crop_loss_dict["loss_conf_depth_mask_crop"]
+        #     mask_depth_crop_loss = mask_depth_crop_loss * self.mask_supervision["weight"]
+        #     total_loss = total_loss + mask_depth_crop_loss
+        #     loss_dict.update(mask_depth_crop_loss_dict)
+
+        # if "densepose_mask_crop" in predictions:
+        #     densepose_mask_crop_kwargs = self.mask_supervision if self.mask_supervision is not None else {}
+        #     mask_densepose_crop_loss_dict = compute_densepose_mask_crop_loss(predictions, batch, **densepose_mask_crop_kwargs)
+        #     mask_densepose_crop_loss = (
+        #         mask_densepose_crop_loss_dict["loss_reg_densepose_mask_crop"]
+        #         + mask_densepose_crop_loss_dict["loss_conf_densepose_mask_crop"]
+        #         + mask_densepose_crop_loss_dict["loss_grad_densepose_mask_crop"]
+        #     )
+        #     if self.mask_supervision is not None and "weight" in self.mask_supervision:
+        #         mask_densepose_crop_loss = mask_densepose_crop_loss * self.mask_supervision["weight"]
+        #     elif self.densepose is not None and "weight" in self.densepose:
+        #         mask_densepose_crop_loss = mask_densepose_crop_loss * self.densepose["weight"]
+        #     total_loss = total_loss + mask_densepose_crop_loss
+        #     loss_dict.update(mask_densepose_crop_loss_dict)
+        
         if "pointmaps_mask" in predictions:
             mask_point_loss_dict = compute_point_loss(predictions, batch, human_mask_list=human_mask_list, **self.mask_supervision)
             mask_point_loss = mask_point_loss_dict["loss_conf_point_variant"] + mask_point_loss_dict["loss_reg_point_variant"]
@@ -610,6 +632,208 @@ def compute_depth_loss(predictions, batch, human_mask_list=None, gamma=1.0, alph
         f"loss_conf_depth": loss_conf,
         f"loss_reg_depth": loss_reg,    
         f"loss_grad_depth": loss_grad,
+    }
+
+    return loss_dict
+
+def compute_depth_mask_crop_loss(predictions, batch, gamma=1.0, alpha=0.2, gradient_loss_fn=None, valid_range=-1, **kwargs):
+    """
+    Compute depth loss for cropped mask regions (56x56).
+    
+    Args:
+        predictions: Dict containing 'depth_mask_crop', 'depth_conf_mask_crop', 'depth_mask_bbox', 'depth_mask_valid', 'human_masks'
+        batch: Dict containing ground truth 'depths' and 'point_masks'
+        gamma: Weight for confidence loss
+        alpha: Weight for confidence regularization
+        gradient_loss_fn: Type of gradient loss to apply
+        valid_range: Quantile range for outlier filtering
+    """
+    pred_depth_crop = predictions['depth_mask_crop']  # (B, S, 56, 56, 1)
+    pred_conf_crop = predictions['depth_conf_mask_crop']  # (B, S, 56, 56)
+    bboxes = predictions['depth_mask_bbox']  # (B, S, 4)
+    valid = predictions['depth_mask_valid']  # (B, S)
+    human_masks = predictions['human_masks']  # (B, S, H, W) - sampled masks from forward pass
+    
+    # print('predictions["depth"]: ', predictions["depth"].shape)
+    # print("gt_depth: ", batch["depths"].shape)
+    gt_depth = predictions["depth"].squeeze(-1).detach() # (B, S, H, W)
+    gt_depth = check_and_fix_inf_nan(gt_depth, "gt_depth")
+    gt_depth = gt_depth[..., None]  # (B, S, H, W, 1)
+    
+    B, S, crop_size, _, _ = pred_depth_crop.shape
+    H, W = gt_depth.shape[2:4]
+    
+    # Create cropped GT depth tensors
+    gt_depth_crop_list = []
+    mask_crop_list = []
+    
+    for b in range(B):
+        for s in range(S):
+            if not valid[b, s]:
+                # Invalid bbox, use zeros
+                gt_depth_crop_list.append(torch.zeros(crop_size, crop_size, 1, device=gt_depth.device))
+                mask_crop_list.append(torch.zeros(crop_size, crop_size, device=gt_depth.device))
+                continue
+            
+            x0, y0, x1, y1 = bboxes[b, s].tolist()
+            side = x1 - x0
+            
+            if side <= 0:
+                # Invalid bbox
+                gt_depth_crop_list.append(torch.zeros(crop_size, crop_size, 1, device=gt_depth.device))
+                mask_crop_list.append(torch.zeros(crop_size, crop_size, device=gt_depth.device))
+                continue
+            
+            # Crop GT depth: [H, W, 1] -> [side, side, 1]
+            gt_depth_crop = gt_depth[b, s, y0:y1, x0:x1, :]  # (side, side, 1)
+            human_mask_crop = human_masks[b, s, y0:y1, x0:x1]  # (side, side)
+            
+            # Apply human mask (set outside mask to 0)
+            gt_depth_crop = gt_depth_crop * human_mask_crop.unsqueeze(-1)
+            
+            # Resize to 56x56
+            gt_depth_crop = gt_depth_crop.permute(2, 0, 1).unsqueeze(0)  # (1, 1, side, side)
+            gt_depth_crop = F.interpolate(gt_depth_crop, size=(crop_size, crop_size), mode='bilinear', align_corners=True)
+            gt_depth_crop = gt_depth_crop.squeeze(0).permute(1, 2, 0)  # (56, 56, 1)
+            
+            # Resize mask to 56x56
+            mask_crop = human_mask_crop.unsqueeze(0).unsqueeze(0).float()  # (1, 1, side, side)
+            mask_crop = F.interpolate(mask_crop, size=(crop_size, crop_size), mode='nearest')  # (1, 1, 56, 56)
+            mask_crop = mask_crop.squeeze(0).squeeze(0)  # (56, 56)
+            
+            gt_depth_crop_list.append(gt_depth_crop)
+            mask_crop_list.append(mask_crop)
+            # visualize gt_depth_crop and mask_crop for debugging
+            # gt_depth_crop_vis = (gt_depth_crop.detach().float().clamp(0, 1) * 255.0).to(torch.uint8).cpu()
+            # mask_crop_vis = (mask_crop.detach().float() * 255.0).to(torch.uint8).cpu()
+            # os.makedirs("output/debug_depth_crop", exist_ok=True)
+            # cv2.imwrite(f"output/debug_depth_crop/gt_depth_crop_b{b}_s{s}.png", gt_depth_crop_vis.numpy())
+            # cv2.imwrite(f"output/debug_depth_crop/mask_crop_b{b}_s{s}.png", mask_crop_vis.numpy())
+    
+    # Stack into tensors
+    gt_depth_crop = torch.stack([d for d in gt_depth_crop_list]).reshape(B, S, crop_size, crop_size, 1)
+    mask_crop = torch.stack([m for m in mask_crop_list]).reshape(B, S, crop_size, crop_size)
+    
+    predictions["gt_depth_crop"] = gt_depth_crop
+
+    # Convert mask to boolean for indexing
+    mask_crop = mask_crop > 0.5
+    
+    # Check if there are valid pixels
+    if mask_crop.sum() < 10:
+        # If there are less than 100 valid pixels, skip this batch
+        dummy_loss = (0.0 * pred_depth_crop).mean()
+        loss_dict = {
+            f"loss_conf_depth_mask_crop": dummy_loss,
+            f"loss_reg_depth_mask_crop": dummy_loss,
+            f"loss_grad_depth_mask_crop": dummy_loss,
+        }
+        return loss_dict
+    
+    # Compute loss using regression_loss
+    loss_conf, loss_grad, loss_reg = regression_loss(
+        pred_depth_crop, gt_depth_crop, mask_crop, conf=pred_conf_crop,
+        gradient_loss_fn=gradient_loss_fn, gamma=gamma, alpha=alpha, valid_range=valid_range
+    )
+    loss_grad = loss_grad * 0.0
+    
+    loss_dict = {
+        f"loss_conf_depth_mask_crop": loss_conf,
+        f"loss_reg_depth_mask_crop": loss_reg,
+        f"loss_grad_depth_mask_crop": loss_grad,
+    }
+    
+    return loss_dict
+
+
+def compute_densepose_mask_crop_loss(predictions, batch, gamma=1.0, alpha=0.05, gradient_loss_fn=None, valid_range=-1, **kwargs):
+    """
+    Compute densepose loss for cropped mask regions (56x56), using same crop format as depth branch.
+
+    Args:
+        predictions: Dict containing 'densepose_mask_crop', 'densepose_conf_mask_crop',
+                     'depth_mask_bbox', 'depth_mask_valid', 'human_masks'
+        batch: Dict containing ground truth 'densepose'
+    """
+    pred_densepose_crop = predictions['densepose_mask_crop']  # (B, S, 56, 56, 3)
+    pred_conf_crop = predictions['densepose_conf_mask_crop']  # (B, S, 56, 56)
+    bboxes = predictions['depth_mask_bbox']  # (B, S, 4)
+    valid = predictions['depth_mask_valid']  # (B, S)
+    human_masks = predictions['human_masks']  # (B, S, H, W)
+
+    gt_densepose = batch['densepose']  # (B, S, H, W, 3)
+    gt_densepose = check_and_fix_inf_nan(gt_densepose, "gt_densepose")
+
+    B, S, crop_size, _, _ = pred_densepose_crop.shape
+
+    gt_densepose_crop_list = []
+    mask_crop_list = []
+
+    for b in range(B):
+        for s in range(S):
+            if not valid[b, s]:
+                gt_densepose_crop_list.append(torch.zeros(crop_size, crop_size, 3, device=gt_densepose.device))
+                mask_crop_list.append(torch.zeros(crop_size, crop_size, device=gt_densepose.device))
+                continue
+
+            x0, y0, x1, y1 = bboxes[b, s].tolist()
+            side = x1 - x0
+
+            if side <= 0:
+                gt_densepose_crop_list.append(torch.zeros(crop_size, crop_size, 3, device=gt_densepose.device))
+                mask_crop_list.append(torch.zeros(crop_size, crop_size, device=gt_densepose.device))
+                continue
+
+            gt_densepose_crop = gt_densepose[b, s, y0:y1, x0:x1, :]  # (side, side, 3)
+            human_mask_crop = human_masks[b, s, y0:y1, x0:x1]  # (side, side)
+
+            gt_densepose_crop = gt_densepose_crop * human_mask_crop.unsqueeze(-1)
+
+            gt_densepose_crop = gt_densepose_crop.permute(2, 0, 1).unsqueeze(0)  # (1, 3, side, side)
+            gt_densepose_crop = F.interpolate(gt_densepose_crop, size=(crop_size, crop_size), mode='bilinear', align_corners=True)
+            gt_densepose_crop = gt_densepose_crop.squeeze(0).permute(1, 2, 0)  # (56, 56, 3)
+
+            mask_crop = human_mask_crop.unsqueeze(0).unsqueeze(0).float()  # (1, 1, side, side)
+            mask_crop = F.interpolate(mask_crop, size=(crop_size, crop_size), mode='nearest')
+            mask_crop = mask_crop.squeeze(0).squeeze(0)  # (56, 56)
+
+            gt_densepose_crop_list.append(gt_densepose_crop)
+            mask_crop_list.append(mask_crop)
+
+    gt_densepose_crop = torch.stack([d for d in gt_densepose_crop_list]).reshape(B, S, crop_size, crop_size, 3)
+    mask_crop = torch.stack([m for m in mask_crop_list]).reshape(B, S, crop_size, crop_size)
+    mask_crop = mask_crop > 0.5
+
+    if mask_crop.sum() < 100:
+        dummy_loss = (0.0 * pred_densepose_crop).mean()
+        loss_dict = {
+            f"loss_conf_densepose_mask_crop": dummy_loss,
+            f"loss_reg_densepose_mask_crop": dummy_loss,
+            f"loss_grad_densepose_mask_crop": dummy_loss,
+        }
+        return loss_dict
+
+    loss_conf, loss_grad, loss_reg = regression_loss(
+        pred_densepose_crop, gt_densepose_crop, mask_crop, conf=pred_conf_crop,
+        gradient_loss_fn=gradient_loss_fn, gamma=gamma, alpha=alpha, valid_range=valid_range
+    )
+
+    if isinstance(gradient_loss_fn, str) and "gradient" in gradient_loss_fn:
+        loss_grad = gradient_loss_multi_scale_wrapper(
+            pred_densepose_crop.reshape(B * S, crop_size, crop_size, 3),
+            gt_densepose_crop.reshape(B * S, crop_size, crop_size, 3),
+            mask_crop.reshape(B * S, crop_size, crop_size),
+            gradient_loss_fn=gradient_loss,
+            scales=3,
+            conf=pred_conf_crop.reshape(B * S, crop_size, crop_size),
+        )
+    else:
+        loss_grad = (0.0 * pred_densepose_crop).mean()
+
+    loss_dict = {
+        f"loss_conf_densepose_mask_crop": 5 * loss_conf,
+        f"loss_reg_densepose_mask_crop": 5 * loss_reg,
+        f"loss_grad_densepose_mask_crop": loss_grad,
     }
 
     return loss_dict

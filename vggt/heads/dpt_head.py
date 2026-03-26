@@ -118,6 +118,7 @@ class DPTHead(nn.Module):
         images: torch.Tensor,
         patch_start_idx: int,
         frames_chunk_size: int = 8,
+        return_projected_features: bool = False,
     ) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
         """
         Forward pass through the DPT head, supports processing by chunking frames.
@@ -138,7 +139,12 @@ class DPTHead(nn.Module):
 
         # If frames_chunk_size is not specified or greater than S, process all frames at once
         if frames_chunk_size is None or frames_chunk_size >= S:
-            return self._forward_impl(aggregated_tokens_list, images, patch_start_idx)
+            return self._forward_impl(
+                aggregated_tokens_list,
+                images,
+                patch_start_idx,
+                return_projected_features=return_projected_features,
+            )
 
         # Otherwise, process frames in chunks to manage memory usage
         assert frames_chunk_size > 0
@@ -146,6 +152,7 @@ class DPTHead(nn.Module):
         # Process frames in batches
         all_preds = []
         all_conf = []
+        all_projected = None
 
         for frames_start_idx in range(0, S, frames_chunk_size):
             frames_end_idx = min(frames_start_idx + frames_chunk_size, S)
@@ -153,21 +160,54 @@ class DPTHead(nn.Module):
             # Process batch of frames
             if self.feature_only:
                 chunk_output = self._forward_impl(
-                    aggregated_tokens_list, images, patch_start_idx, frames_start_idx, frames_end_idx
+                    aggregated_tokens_list,
+                    images,
+                    patch_start_idx,
+                    frames_start_idx,
+                    frames_end_idx,
+                    return_projected_features=return_projected_features,
                 )
+                if return_projected_features:
+                    chunk_output, chunk_projected = chunk_output
+                    if all_projected is None:
+                        all_projected = [[] for _ in range(len(chunk_projected))]
+                    for layer_i, layer_feat in enumerate(chunk_projected):
+                        all_projected[layer_i].append(layer_feat)
                 all_preds.append(chunk_output)
             else:
-                chunk_preds, chunk_conf = self._forward_impl(
-                    aggregated_tokens_list, images, patch_start_idx, frames_start_idx, frames_end_idx
+                chunk_output = self._forward_impl(
+                    aggregated_tokens_list,
+                    images,
+                    patch_start_idx,
+                    frames_start_idx,
+                    frames_end_idx,
+                    return_projected_features=return_projected_features,
                 )
+                if return_projected_features:
+                    chunk_preds, chunk_conf, chunk_projected = chunk_output
+                    if all_projected is None:
+                        all_projected = [[] for _ in range(len(chunk_projected))]
+                    for layer_i, layer_feat in enumerate(chunk_projected):
+                        all_projected[layer_i].append(layer_feat)
+                else:
+                    chunk_preds, chunk_conf = chunk_output
                 all_preds.append(chunk_preds)
                 all_conf.append(chunk_conf)
 
         # Concatenate results along the sequence dimension
         if self.feature_only:
-            return torch.cat(all_preds, dim=1)
+            out_feat = torch.cat(all_preds, dim=1)
+            if return_projected_features:
+                out_projected = [torch.cat(layer_chunks, dim=1) for layer_chunks in all_projected]
+                return out_feat, out_projected
+            return out_feat
         else:
-            return torch.cat(all_preds, dim=1), torch.cat(all_conf, dim=1)
+            out_preds = torch.cat(all_preds, dim=1)
+            out_conf = torch.cat(all_conf, dim=1)
+            if return_projected_features:
+                out_projected = [torch.cat(layer_chunks, dim=1) for layer_chunks in all_projected]
+                return out_preds, out_conf, out_projected
+            return out_preds, out_conf
 
     def _forward_impl(
         self,
@@ -176,6 +216,7 @@ class DPTHead(nn.Module):
         patch_start_idx: int,
         frames_start_idx: int = None,
         frames_end_idx: int = None,
+        return_projected_features: bool = False,
     ) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
         """
         Implementation of the forward pass through the DPT head.
@@ -200,6 +241,7 @@ class DPTHead(nn.Module):
         patch_h, patch_w = H // self.patch_size, W // self.patch_size
 
         out = []
+        projected_out = []
         dpt_idx = 0
 
         for layer_idx in self.intermediate_layer_idx:
@@ -216,8 +258,11 @@ class DPTHead(nn.Module):
             x = x.permute(0, 2, 1).reshape((x.shape[0], x.shape[-1], patch_h, patch_w))
 
             x = self.projects[dpt_idx](x)
+            # here, the x is the projected feature we used 
             if self.pos_embed:
                 x = self._apply_pos_embed(x, W, H)
+            if return_projected_features:
+                projected_out.append(x.view(B, S, *x.shape[1:]))
             x = self.resize_layers[dpt_idx](x)
 
             out.append(x)
@@ -237,13 +282,18 @@ class DPTHead(nn.Module):
             out = self._apply_pos_embed(out, W, H)
 
         if self.feature_only:
-            return out.view(B, S, *out.shape[1:])
+            out_feature = out.view(B, S, *out.shape[1:])
+            if return_projected_features:
+                return out_feature, projected_out
+            return out_feature
 
         out = self.scratch.output_conv2(out)
         preds, conf = activate_head(out, activation=self.activation, conf_activation=self.conf_activation)
 
         preds = preds.view(B, S, *preds.shape[1:])
         conf = conf.view(B, S, *conf.shape[1:])
+        if return_projected_features:
+            return preds, conf, projected_out
         return preds, conf
 
     def _apply_pos_embed(self, x: torch.Tensor, W: int, H: int, ratio: float = 0.1) -> torch.Tensor:

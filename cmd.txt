@@ -61,6 +61,22 @@ python inference/inference.py \
     --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_43_smplx_decoder_finetune_under_mask_pretrain_geometry_token/ckpts/checkpoint_105.pt \
     --cfg training/config/exp_43_smplx_decoder_finetune_under_mask_pretrain_geometry_token.yaml
 
+8. I found projected feature from depth DPT head is very good
+exp_44_pretrain_with_projected_depth_dpt_VGGT_feature.yaml
+torchrun --nproc_per_node=4 launch.py --config exp_44_pretrain_with_projected_depth_dpt_VGGT_feature.yaml
+python inference/inference.py \
+    --video_path test_imgs/downsampled_video \
+    --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_44_pretrain_with_projected_depth_dpt_VGGT_feature/ckpts/checkpoint_80.pt \
+    --cfg training/config/exp_44_pretrain_with_projected_depth_dpt_VGGT_feature.yaml
+
+9. follow the decoder supervision for mask region representation learning, we train the smplx decoder
+exp_44_finetune_smpl_decoder_after_pretrain_with_projected_depth_dpt_VGGT_feature.yaml
+torchrun --nproc_per_node=4 launch.py --config exp_44_finetune_smpl_decoder_after_pretrain_with_projected_depth_dpt_VGGT_feature.yaml
+python inference/inference.py \
+    --video_path test_imgs/downtown_bar_00 \
+    --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_44_finetune_smpl_decoder_after_pretrain_with_projected_depth_dpt_VGGT_feature/ckpts/checkpoint_155.pt \
+    --cfg training/config/exp_44_finetune_smpl_decoder_after_pretrain_with_projected_depth_dpt_VGGT_feature.yaml
+
 ablation (where to apply mask)
 
 1. 

@@ -225,12 +225,12 @@ def post_process_results(results, smoothing_mode=2):
     # smoothing_mode=0: no smoothing
     # smoothing_mode=1: outlier-only interpolation (preserves valid frames exactly)
     # smoothing_mode=2: outlier interpolation + full-sequence Gaussian smoothing
-    if smoothing_mode == 1:
-        pred_trans_cam = smooth_translation_outliers(pred_trans_cam)
-        pred_trans_world = smooth_translation_outliers(pred_trans_world)
-    elif smoothing_mode == 2:
-        pred_trans_cam = smooth_translation_gaussian(pred_trans_cam)
-        pred_trans_world = smooth_translation_gaussian(pred_trans_world)
+    # if smoothing_mode == 1:
+    #     pred_trans_cam = smooth_translation_outliers(pred_trans_cam)
+    #     pred_trans_world = smooth_translation_outliers(pred_trans_world)
+    # elif smoothing_mode == 2:
+    #     pred_trans_cam = smooth_translation_gaussian(pred_trans_cam)
+    #     pred_trans_world = smooth_translation_gaussian(pred_trans_world)
 
     # outputs = []
     # outputs["pred_smpl_params_incam"] = {
@@ -279,11 +279,13 @@ def post_process_results(results, smoothing_mode=2):
         "K_fullimg": pred_intrinsics,
         "extrinsics": extrinsics,
         "net_outputs": outputs,
+        "human_masks": results['human_masks'],  # [1, S, H, W]
+        "point_map": results['point_map'],
     }
 
     return results_new
 
-def inference_sequence(model, batch, target_size=518, device="cuda", chunk_size=30, use_gt_intri=False, fix_cam=False):
+def inference_sequence(model, batch, target_size=518, device="cuda", chunk_size=30, use_gt_intri=False, fix_cam=False, return_human_world_points=False):
     # input: 
     # batch: {
     #     "length": (1, ),
@@ -309,60 +311,37 @@ def inference_sequence(model, batch, target_size=518, device="cuda", chunk_size=
         data_dict["K_fullimg"] = batch["K_fullimg"]
 
     T, _, H_img, W_img = images.shape
-    masks_resized = F.interpolate(
-        masks.float(),
-        size=(H_img, W_img),
-        mode="nearest"   # IMPORTANT for masks!
-    )
+    masks_resized = F.interpolate(masks.float(), size=(H_img, W_img), mode="nearest")
     data_dict["human_masks"] = masks_resized  # [1, T, 518, 392]
     paste_to_square(data_dict, target_size=target_size)  # Paste to square and update data_dict
     # Run inference
     results = run_inference(model, data_dict, device, chunk_size, use_gt_intri=use_gt_intri, fix_cam=fix_cam)
     results_processed = post_process_results(results, smoothing_mode=2)
+    if return_human_world_points:
+        results_processed["valid_human_points_world_list"] = extract_human_points_from_results(results_processed)
     return results_processed
     
 
 def main():
     parser = argparse.ArgumentParser(description="Video Inference Script")
-    parser.add_argument("--video_path", type=str, required=True,
-                        help="Path to the input video file or directory containing images")
-    parser.add_argument("--fps", type=float, default=30.0,
-                        help="Target FPS for frame extraction (default: 30.0)")
-    parser.add_argument("--original_fps", type=float, default=30.0,
-                        help="Original FPS of the image sequence (default: 30.0, used only for directory input)")
-    parser.add_argument("--target_size", type=int, default=518,
-                        help="Target size for frame processing (default: 518)")
-    parser.add_argument("--checkpoint", type=str, default="checkpoints/unish_release.safetensors",
-                        help="Path to the model checkpoint")
-    parser.add_argument("--cfg", type=str, default="training/config/default.yaml",
-                        help="Path to the model configure")
-    parser.add_argument("--output_dir", type=str, default="inference_results_video",
-                        help="Output directory for results")
-    parser.add_argument("--body_models_path", type=str, default="/vast/projects/lingjie6/egocentric-video-model/boaoshi/baseline/PromptHMR/data/body_models",
-                        help="Path to SMPL body models")
-    parser.add_argument("--device", type=str, default="cuda",
-                        help="Device to run inference on")
-    parser.add_argument("--save_results", action="store_true", default=True,
-                        help="Save additional results including smpl_points_for_camera (default: True)")
-    parser.add_argument("--chunk_size", type=int, default=30,
-                        help="Number of frames to process in each chunk during inference (default: 30)")
-    parser.add_argument("--gpu_id", type=int, default=0,
-                        help="GPU ID to use for inference (default: 0)")
-    parser.add_argument("--camera_mode", type=str, default="fixed",
-                        choices=["predicted", "fixed"],
-                        help="Camera mode: 'predicted' uses model-predicted camera parameters, "
-                             "'fixed' uses a fixed camera angle (default: predicted)")
-    parser.add_argument("--human_idx", type=int, default=0,
-                        help="Human index to process (default: 0)")
-    parser.add_argument("--start_idx", type=int, default=None,
-                        help="Start frame index for processing (default: None, process from beginning)")
-    parser.add_argument("--end_idx", type=int, default=None,
-                        help="End frame index for processing (default: None, process to end)")
-    parser.add_argument("--bbox_scale", type=float, default=1.0,
-                        help="Scale factor for bounding box size (default: 1.0)")
-    parser.add_argument("--conf_thres", type=float, default=0.1,
-                        help="Confidence threshold for point cloud generation (default: 0.1)")
-    
+    parser.add_argument("--video_path", type=str, required=True, help="Path to the input video file or directory containing images")
+    parser.add_argument("--fps", type=float, default=6.0, help="Target FPS for frame extraction (default: 30.0)")
+    parser.add_argument("--original_fps", type=float, default=6.0, help="Original FPS of the image sequence (default: 30.0, used only for directory input)")
+    parser.add_argument("--target_size", type=int, default=518, help="Target size for frame processing (default: 518)")
+    parser.add_argument("--checkpoint", type=str, default="checkpoints/unish_release.safetensors", help="Path to the model checkpoint")
+    parser.add_argument("--cfg", type=str, default="training/config/default.yaml", help="Path to the model configure")
+    parser.add_argument("--output_dir", type=str, default="inference_results_video", help="Output directory for results")
+    parser.add_argument("--body_models_path", type=str, default="/vast/projects/lingjie6/egocentric-video-model/boaoshi/baseline/PromptHMR/data/body_models", help="Path to SMPL body models")
+    parser.add_argument("--device", type=str, default="cuda", help="Device to run inference on")
+    parser.add_argument("--save_results", action="store_true", default=True, help="Save additional results including smpl_points_for_camera (default: True)")
+    parser.add_argument("--chunk_size", type=int, default=30, help="Number of frames to process in each chunk during inference (default: 30)")
+    parser.add_argument("--gpu_id", type=int, default=0, help="GPU ID to use for inference (default: 0)")
+    parser.add_argument("--camera_mode", type=str, default="fixed", choices=["predicted", "fixed"], help="Camera mode: 'predicted' uses model-predicted camera parameters, ""'fixed' uses a fixed camera angle (default: predicted)")
+    parser.add_argument("--human_idx", type=int, default=0, help="Human index to process (default: 0)")
+    parser.add_argument("--start_idx", type=int, default=None, help="Start frame index for processing (default: None, process from beginning)")
+    parser.add_argument("--end_idx", type=int, default=None, help="End frame index for processing (default: None, process to end)")
+    parser.add_argument("--bbox_scale", type=float, default=1.0, help="Scale factor for bounding box size (default: 1.0)")
+    parser.add_argument("--conf_thres", type=float, default=0.1, help="Confidence threshold for point cloud generation (default: 0.1)")
     # New arguments
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility")
     parser.add_argument("--yolo_ckpt", type=str, default="ckpts/yolo11n.pt", help="Path to YOLO checkpoint")
@@ -383,8 +362,7 @@ def main():
             device = torch.device(f"cuda:{args.gpu_id}")
             # Set the current CUDA device
             torch.cuda.set_device(args.gpu_id)
-            logger.info(
-                f"Using GPU {args.gpu_id}: {torch.cuda.get_device_name(args.gpu_id)}")
+            logger.info(f"Using GPU {args.gpu_id}: {torch.cuda.get_device_name(args.gpu_id)}")
         else:
             device = torch.device(args.device)
     else:
@@ -412,11 +390,7 @@ def main():
     masks = data_dict["human_masks"]      # [1, T, 1920, 1440]
 
     T, _, H_img, W_img = images.shape
-    masks_resized = F.interpolate(
-        masks.float(),
-        size=(H_img, W_img),
-        mode="nearest"   # IMPORTANT for masks!
-    )
+    masks_resized = F.interpolate(masks.float(), size=(H_img, W_img), mode="nearest")
     data_dict["human_masks"] = masks_resized  # [1, T, 518, 392]
     paste_to_square(data_dict, target_size=args.target_size)  # Paste to square and update data_dict
     # Run inference
@@ -436,15 +410,13 @@ def main():
 
     if original_rgb_images is not None:
         if hasattr(original_rgb_images, 'permute'):  # It's a torch tensor
-            original_rgb_images = original_rgb_images.permute(
-                0, 2, 3, 1).cpu().numpy()  # [S, H, W, 3]
+            original_rgb_images = original_rgb_images.permute(0, 2, 3, 1).cpu().numpy()  # [S, H, W, 3]
         elif not isinstance(original_rgb_images, np.ndarray):
             original_rgb_images = np.array(original_rgb_images)
 
         # Ensure proper data type and range
         if original_rgb_images.max() <= 1.0:
-            original_rgb_images = (
-                original_rgb_images * 255).astype(np.uint8)
+            original_rgb_images = (original_rgb_images * 255).astype(np.uint8)
 
     original_human_boxes = data_dict['human_boxes']
 
@@ -462,20 +434,16 @@ def main():
     if args.save_results:
 
         logger.info("Creating SMPL meshes per frame...")
-        save_smpl_meshes_per_frame(
-            results, args.output_dir, args.body_models_path)
+        save_smpl_meshes_per_frame(results, args.output_dir, args.body_models_path)
 
         logger.info("Saving scene point clouds (without human)...")
-        save_scene_only_point_clouds(
-            viz_scene_only_point_clouds, args.output_dir, results['seq_name'])
+        save_scene_only_point_clouds(viz_scene_only_point_clouds, args.output_dir, results['seq_name'])
 
         logger.info("Saving human point clouds...")
-        save_human_point_clouds(viz_scene_point_clouds,
-                                viz_scene_only_point_clouds, args.output_dir, results['seq_name'], results)
+        save_human_point_clouds(viz_scene_point_clouds, viz_scene_only_point_clouds, args.output_dir, results['seq_name'], results)
 
         logger.info("Saving camera parameters per frame...")
-        save_camera_parameters_per_frame(
-            results, args.output_dir, results['seq_name'])
+        save_camera_parameters_per_frame(results, args.output_dir, results['seq_name'])
 
     logger.info(f"Inference completed! Results saved to {args.output_dir}")
 

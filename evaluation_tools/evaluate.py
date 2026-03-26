@@ -56,12 +56,14 @@ class VGGTLightningWrapper():
         }
 
         """
-        # batch["length"] = 30
-        # batch["kp2d"] = batch["kp2d"][:30]
-        # batch["bbx"] = batch["bbx"][:30]
-        # batch["K_fullimg"] = batch["K_fullimg"][:30]
-        # batch["cam_angvel"] = batch["cam_angvel"][:30]
-        # batch["images_path"] = batch["images_path"][:30]
+        batch["length"] = 30
+        batch["kp2d"] = batch["kp2d"][:30]
+        batch["bbx"] = batch["bbx"][:30]
+        batch["K_fullimg"] = batch["K_fullimg"][:30]
+        batch["cam_angvel"] = batch["cam_angvel"][:30]
+        batch["images_path"] = batch["images_path"][:30]
+        batch["mask"] = batch["mask"][:30]
+        print("Batch keys:", batch.keys())
         pred = inference_sequence(self.model, batch, device=self.device, use_gt_intri=use_gt_intri, fix_cam=static_cam)
         return pred
 
@@ -303,14 +305,16 @@ def preprocess_bbx_RICH(batch):
     return batch
 
 if __name__ == "__main__":
-    eval_dataset = "emdb2"  # or "emdb"
+    eval_dataset = "emdb1"  # or "emdb"
     # model_cfg_path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/default_smplx_decoder.yaml"
     # model_cfg_path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo_mask_vggt_feature.yaml"
-    model_cfg_path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo.yaml"
+    # model_cfg_path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo.yaml"
+    model_cfg_path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/exp_44_finetune_smpl_decoder_after_pretrain_with_projected_depth_dpt_VGGT_feature.yaml"
     model_cfg = OmegaConf.load(model_cfg_path)
     # path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_29_train_smplx_decoder/ckpts/checkpoint_30.pt"
     # path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo_mask_vggt_feature/ckpts/checkpoint_60.pt"
-    path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo/ckpts/checkpoint_45.pt"
+    # path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_41_smplx_decoder_finetune_under_densepose_pretrain_scannet_tartanair_weighted_cross_attn_only_geo/ckpts/checkpoint_45.pt"
+    path = "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_44_finetune_smpl_decoder_after_pretrain_with_projected_depth_dpt_VGGT_feature/ckpts/checkpoint_155.pt"
     model = load_model(path, model_cfg.model.cfg)
     pl_model = VGGTLightningWrapper(model)
     

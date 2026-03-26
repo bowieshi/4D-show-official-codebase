@@ -1,3 +1,91 @@
+human_depth_token_decoder.mask_tokens                        (1, 16, 1024)        16384
+human_depth_token_decoder.rel_pos_bias_table                 (7, 7)               49
+human_depth_token_decoder.memory_proj.weight                 (1024, 1024, 1, 1)   1048576
+human_depth_token_decoder.memory_proj.bias                   (1024,)              1024
+human_depth_token_decoder.memory_norm.weight                 (1024,)              1024
+human_depth_token_decoder.memory_norm.bias                   (1024,)              1024
+human_depth_token_decoder.cross_norms.0.weight               (1024,)              1024
+human_depth_token_decoder.cross_norms.0.bias                 (1024,)              1024
+human_depth_token_decoder.cross_norms.1.weight               (1024,)              1024
+human_depth_token_decoder.cross_norms.1.bias                 (1024,)              1024
+human_depth_token_decoder.cross_norms.2.weight               (1024,)              1024
+human_depth_token_decoder.cross_norms.2.bias                 (1024,)              1024
+human_depth_token_decoder.cross_norms.3.weight               (1024,)              1024
+human_depth_token_decoder.cross_norms.3.bias                 (1024,)              1024
+human_depth_token_decoder.cross_attns.0.in_proj_weight       (3072, 1024)         3145728
+human_depth_token_decoder.cross_attns.0.in_proj_bias         (3072,)              3072
+human_depth_token_decoder.cross_attns.0.out_proj.weight      (1024, 1024)         1048576
+human_depth_token_decoder.cross_attns.0.out_proj.bias        (1024,)              1024
+human_depth_token_decoder.cross_attns.1.in_proj_weight       (3072, 1024)         3145728
+human_depth_token_decoder.cross_attns.1.in_proj_bias         (3072,)              3072
+human_depth_token_decoder.cross_attns.1.out_proj.weight      (1024, 1024)         1048576
+human_depth_token_decoder.cross_attns.1.out_proj.bias        (1024,)              1024
+human_depth_token_decoder.cross_attns.2.in_proj_weight       (3072, 1024)         3145728
+human_depth_token_decoder.cross_attns.2.in_proj_bias         (3072,)              3072
+human_depth_token_decoder.cross_attns.2.out_proj.weight      (1024, 1024)         1048576
+human_depth_token_decoder.cross_attns.2.out_proj.bias        (1024,)              1024
+human_depth_token_decoder.cross_attns.3.in_proj_weight       (3072, 1024)         3145728
+human_depth_token_decoder.cross_attns.3.in_proj_bias         (3072,)              3072
+human_depth_token_decoder.cross_attns.3.out_proj.weight      (1024, 1024)         1048576
+human_depth_token_decoder.cross_attns.3.out_proj.bias        (1024,)              1024
+human_depth_token_decoder.self_norms.0.weight                (1024,)              1024
+human_depth_token_decoder.self_norms.0.bias                  (1024,)              1024
+human_depth_token_decoder.self_norms.1.weight                (1024,)              1024
+human_depth_token_decoder.self_norms.1.bias                  (1024,)              1024
+human_depth_token_decoder.self_norms.2.weight                (1024,)              1024
+human_depth_token_decoder.self_norms.2.bias                  (1024,)              1024
+human_depth_token_decoder.self_norms.3.weight                (1024,)              1024
+human_depth_token_decoder.self_norms.3.bias                  (1024,)              1024
+human_depth_token_decoder.self_attns.0.in_proj_weight        (3072, 1024)         3145728
+human_depth_token_decoder.self_attns.0.in_proj_bias          (3072,)              3072
+human_depth_token_decoder.self_attns.0.out_proj.weight       (1024, 1024)         1048576
+human_depth_token_decoder.self_attns.0.out_proj.bias         (1024,)              1024
+human_depth_token_decoder.self_attns.1.in_proj_weight        (3072, 1024)         3145728
+human_depth_token_decoder.self_attns.1.in_proj_bias          (3072,)              3072
+human_depth_token_decoder.self_attns.1.out_proj.weight       (1024, 1024)         1048576
+human_depth_token_decoder.self_attns.1.out_proj.bias         (1024,)              1024
+human_depth_token_decoder.self_attns.2.in_proj_weight        (3072, 1024)         3145728
+human_depth_token_decoder.self_attns.2.in_proj_bias          (3072,)              3072
+human_depth_token_decoder.self_attns.2.out_proj.weight       (1024, 1024)         1048576
+human_depth_token_decoder.self_attns.2.out_proj.bias         (1024,)              1024
+human_depth_token_decoder.self_attns.3.in_proj_weight        (3072, 1024)         3145728
+human_depth_token_decoder.self_attns.3.in_proj_bias          (3072,)              3072
+human_depth_token_decoder.self_attns.3.out_proj.weight       (1024, 1024)         1048576
+human_depth_token_decoder.self_attns.3.out_proj.bias         (1024,)              1024
+human_depth_token_decoder.ffn_norms.0.weight                 (1024,)              1024
+human_depth_token_decoder.ffn_norms.0.bias                   (1024,)              1024
+human_depth_token_decoder.ffn_norms.1.weight                 (1024,)              1024
+human_depth_token_decoder.ffn_norms.1.bias                   (1024,)              1024
+human_depth_token_decoder.ffn_norms.2.weight                 (1024,)              1024
+human_depth_token_decoder.ffn_norms.2.bias                   (1024,)              1024
+human_depth_token_decoder.ffn_norms.3.weight                 (1024,)              1024
+human_depth_token_decoder.ffn_norms.3.bias                   (1024,)              1024
+human_depth_token_decoder.ffns.0.0.weight                    (4096, 1024)         4194304
+human_depth_token_decoder.ffns.0.0.bias                      (4096,)              4096
+human_depth_token_decoder.ffns.0.2.weight                    (1024, 4096)         4194304
+human_depth_token_decoder.ffns.0.2.bias                      (1024,)              1024
+human_depth_token_decoder.ffns.1.0.weight                    (4096, 1024)         4194304
+human_depth_token_decoder.ffns.1.0.bias                      (4096,)              4096
+human_depth_token_decoder.ffns.1.2.weight                    (1024, 4096)         4194304
+human_depth_token_decoder.ffns.1.2.bias                      (1024,)              1024
+human_depth_token_decoder.ffns.2.0.weight                    (4096, 1024)         4194304
+human_depth_token_decoder.ffns.2.0.bias                      (4096,)              4096
+human_depth_token_decoder.ffns.2.2.weight                    (1024, 4096)         4194304
+human_depth_token_decoder.ffns.2.2.bias                      (1024,)              1024
+human_depth_token_decoder.ffns.3.0.weight                    (4096, 1024)         4194304
+human_depth_token_decoder.ffns.3.0.bias                      (4096,)              4096
+human_depth_token_decoder.ffns.3.2.weight                    (1024, 4096)         4194304
+human_depth_token_decoder.ffns.3.2.bias                      (1024,)              1024
+human_depth_token_decoder.crop_decoder.0.weight              (1024, 512, 2, 2)    2097152
+human_depth_token_decoder.crop_decoder.0.bias                (512,)               512
+human_depth_token_decoder.crop_decoder.2.weight              (512, 256, 2, 2)     524288
+human_depth_token_decoder.crop_decoder.2.bias                (256,)               256
+human_depth_token_decoder.crop_decoder.4.weight              (128, 256, 3, 3)     294912
+human_depth_token_decoder.crop_decoder.4.bias                (128,)               128
+human_depth_token_decoder.crop_decoder.6.weight              (2, 128, 1, 1)       256
+human_depth_token_decoder.crop_decoder.6.bias                (2,)                 2
+depth_mask_feature_fusers.weight                             (1024, 3072, 1, 1)   3145728
+depth_mask_feature_fusers.bias                               (1024,)              1024
 mask_encoder.zero_conv.weight                                (2048, 16, 1, 1)     32768
 mask_encoder.zero_conv.bias                                  (2048,)              2048
 mask_encoder.mask_downscaling.0.weight                       (4, 1, 2, 2)         16
@@ -268,10 +356,6 @@ smpl_decoder.transl_head.layers.0.weight                     (1024, 1024)       
 smpl_decoder.transl_head.layers.0.bias                       (1024,)              1024
 smpl_decoder.transl_head.layers.1.weight                     (2, 1024)            2048
 smpl_decoder.transl_head.layers.1.bias                       (2,)                 2
-smpl_decoder.depth_head.layers.0.weight                      (1024, 1024)         1048576
-smpl_decoder.depth_head.layers.0.bias                        (1024,)              1024
-smpl_decoder.depth_head.layers.1.weight                      (1, 1024)            1024
-smpl_decoder.depth_head.layers.1.bias                        (1,)                 1
 smpl_decoder.scale_head.layers.0.weight                      (1024, 1024)         1048576
 smpl_decoder.scale_head.layers.0.bias                        (1024,)              1024
 smpl_decoder.scale_head.layers.1.weight                      (1, 1024)            1024
