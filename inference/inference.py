@@ -77,15 +77,15 @@ def paste_to_square(data_dict, target_size):
 
     # visualization for debugging
     # save as png file
-    # os.makedirs(f"inference_results_video/debug_pasted_images", exist_ok=True)
-    # for i in range(T):
-    #     img = square_images[i].permute(1, 2, 0).cpu().numpy()
-    #     img = (img * 255).astype(np.uint8)
-    #     mask = square_masks[0, i].cpu().numpy().astype(np.uint8) * 255
-    #     combined = np.concatenate((img, np.stack([mask]*3, axis=-1)), axis=1)
-    #     cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"frame_{i:04d}.png"), combined)
-    #     cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"image_{i:04d}.png"), img[:, :, ::-1])  # Convert RGB to BGR for OpenCV
-    #     cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"mask_{i:04d}.png"), masks[0, i].cpu().numpy().astype(np.uint8) * 255)
+    os.makedirs(f"inference_results_video/debug_pasted_images", exist_ok=True)
+    for i in range(T):
+        img = square_images[i].permute(1, 2, 0).cpu().numpy()
+        img = (img * 255).astype(np.uint8)
+        mask = square_masks[0, i].cpu().numpy().astype(np.uint8) * 255
+        combined = np.concatenate((img[:, :, ::-1], np.stack([mask]*3, axis=-1)), axis=1)
+        cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"frame_{i:04d}.png"), combined)
+        cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"image_{i:04d}.png"), img[:, :, ::-1])  # Convert RGB to BGR for OpenCV
+        cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"mask_{i:04d}.png"), masks[0, i].cpu().numpy().astype(np.uint8) * 255)
 
     return data_dict
 

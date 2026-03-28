@@ -475,7 +475,7 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
         if self.cfg.stage == "pretrain" or self.mode == "inference":
             self.point_head = DPTHead(dim_in=2 * embed_dim, output_dim=4, activation="inv_log", conf_activation="expp1")
             self.depth_head = DPTHead(dim_in=2 * embed_dim, output_dim=2, activation="exp", conf_activation="expp1")
-            # self.densepose_head = DPTHead(dim_in=2 * embed_dim, output_dim=4, activation="linear", conf_activation="sigmoid", intermediate_layer_idx=[0, 1, 2, 3]) if cfg.enable_densepose else None
+            self.densepose_head = DPTHead(dim_in=2 * embed_dim, output_dim=4, activation="linear", conf_activation="sigmoid", intermediate_layer_idx=[0, 1, 2, 3]) if cfg.enable_densepose else None
             human_depth_feature_channels = self.depth_head.projects[self.human_depth_feature_layer_idx].out_channels
             self.human_depth_token_decoder = HumanMaskDepthTokenDecoder(
                 feature_channels=human_depth_feature_channels,
@@ -713,15 +713,6 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
                 patch_h,
                 patch_w,
             )
-        if self.human_depth_token_decoder is not None and depth_projected_features is not None:
-            depth_mask_crop, depth_conf_mask_crop, depth_mask_bbox, depth_mask_valid = self.human_depth_token_decoder(
-                fused_depth_projected_features,
-                human_masks,
-            )
-            predictions["depth_mask_crop"] = depth_mask_crop
-            predictions["depth_conf_mask_crop"] = depth_conf_mask_crop
-            predictions["depth_mask_bbox"] = depth_mask_bbox
-            predictions["depth_mask_valid"] = depth_mask_valid
         
         if self.cfg.enable_smplx:
             B, S, C, H, W = images.shape
@@ -744,7 +735,7 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             sparse_prompt_embeddings, dense_prompt_embeddings = self.prompt_encoder(boxes=None, masks=human_masks.reshape(-1, *human_masks.shape[2:]))
             img_pe = self.prompt_encoder.get_dense_pe()
 
-            smplx_params, scale, _ = self.smpl_decoder(
+            smplx_params, scale = self.smpl_decoder(
                 batch["intrinsics"].reshape(B*S, 3, 3).to(image_embeddings.device),
                 fused_depth_projected_features, 
                 image_embeddings, 
@@ -820,27 +811,27 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
                 patch_w,
             )
 
-        if self.human_depth_token_decoder is not None and depth_projected_features is not None:
-            attn_prefix = "inference"
-            if isinstance(batch, dict) and "sequence_name" in batch:
-                seq_name = batch["sequence_name"]
-                if isinstance(seq_name, (list, tuple)) and len(seq_name) > 0:
-                    attn_prefix = str(seq_name[0])
-                elif isinstance(seq_name, str):
-                    attn_prefix = seq_name
+        # if self.human_depth_token_decoder is not None and depth_projected_features is not None:
+        #     attn_prefix = "inference"
+        #     if isinstance(batch, dict) and "sequence_name" in batch:
+        #         seq_name = batch["sequence_name"]
+        #         if isinstance(seq_name, (list, tuple)) and len(seq_name) > 0:
+        #             attn_prefix = str(seq_name[0])
+        #         elif isinstance(seq_name, str):
+        #             attn_prefix = seq_name
 
-            depth_mask_crop, depth_conf_mask_crop, depth_mask_bbox, depth_mask_valid = self.human_depth_token_decoder(
-                fused_depth_projected_features,
-                human_masks,
-                visualize_cross_attention=True,
-                attn_save_dir=getattr(self.cfg, "depth_token_attn_vis_dir", "output_attn/depth_token_cross_attn"),
-                attn_prefix=attn_prefix,
-                max_vis_samples=getattr(self.cfg, "depth_token_attn_vis_max_samples", None),
-            )
-            predictions["depth_mask_crop"] = depth_mask_crop
-            predictions["depth_conf_mask_crop"] = depth_conf_mask_crop
-            predictions["depth_mask_bbox"] = depth_mask_bbox
-            predictions["depth_mask_valid"] = depth_mask_valid
+        #     depth_mask_crop, depth_conf_mask_crop, depth_mask_bbox, depth_mask_valid = self.human_depth_token_decoder(
+        #         fused_depth_projected_features,
+        #         human_masks,
+        #         visualize_cross_attention=True,
+        #         attn_save_dir=getattr(self.cfg, "depth_token_attn_vis_dir", "output_attn/depth_token_cross_attn"),
+        #         attn_prefix=attn_prefix,
+        #         max_vis_samples=getattr(self.cfg, "depth_token_attn_vis_max_samples", None),
+        #     )
+        #     predictions["depth_mask_crop"] = depth_mask_crop
+        #     predictions["depth_conf_mask_crop"] = depth_conf_mask_crop
+        #     predictions["depth_mask_bbox"] = depth_mask_bbox
+        #     predictions["depth_mask_valid"] = depth_mask_valid
 
         if self.cfg.enable_smplx:
             B, S, C, H, W = images.shape
@@ -863,14 +854,15 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             sparse_prompt_embeddings, dense_prompt_embeddings = self.prompt_encoder(boxes=None, masks=human_masks.reshape(-1, *human_masks.shape[2:]))
             img_pe = self.prompt_encoder.get_dense_pe()
 
-            smplx_params, scale, _ = self.smpl_decoder(
+            smplx_params, scale = self.smpl_decoder(
                 pred_intrinsics.reshape(B*S, 3, 3).to(image_embeddings.device),
                 fused_depth_projected_features, 
                 image_embeddings, 
                 img_pe, 
                 sparse_prompt_embeddings, 
                 dense_prompt_embeddings, 
-                crossperson=False
+                crossperson=False, 
+                save_attn=True
             )
             smplx_params = smplx_params.reshape(B, S, -1)
             scale = scale.reshape(B, S, -1)
@@ -892,21 +884,21 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
         return merged_ckpt
 
     def load_state_dict(self, ckpt, **kw):
-        # if self.enable_smplx:
+        if self.enable_smplx:
         #     # densepose_pretrained_ckpt_path = self.cfg.densepose_pretrain_ckpt_path
         #     # weight = torch.load(densepose_pretrained_ckpt_path, map_location='cuda', weights_only=True)
         #     # ckpt_head = self.filter_by_list(weight["model"], ["point_head", "depth_head", "densepose_head"])
         #     # # merge without overwriting
         #     # ckpt = self.merge_with_overwrite(ckpt,ckpt_head)
 
-        #     phmr_pretrained_ckpt_path = self.cfg.smplx_cfg.PHMR_PRETRAINED_CKPT_PATH
+            phmr_pretrained_ckpt_path = self.cfg.smplx_cfg.PHMR_PRETRAINED_CKPT_PATH
 
-        #     weight = torch.load(phmr_pretrained_ckpt_path, map_location='cuda', weights_only=True)
-        #     ckpt_phmr = weight['state_dict']
-        #     # model = model.load_state_dict(weight['state_dict'], strict=False)
-        #     ckpt_phmr = {k: v for k, v in ckpt_phmr.items() if k not in ckpt}
-        #     # merge without overwriting
-        #     ckpt = self.merge_with_overwrite(ckpt_phmr, ckpt)
+            weight = torch.load(phmr_pretrained_ckpt_path, map_location='cuda', weights_only=True)
+            ckpt_phmr = weight['state_dict']
+            # model = model.load_state_dict(weight['state_dict'], strict=False)
+            ckpt_phmr = {k: v for k, v in ckpt_phmr.items() if k not in ckpt}
+            # merge without overwriting
+            ckpt = self.merge_with_overwrite(ckpt_phmr, ckpt)
 
         exclude = ["track_head"]
         # "smpl_decoder"

@@ -333,17 +333,6 @@ smpl_decoder.transformer.norm_final_attn.weight              (1024,)            
 smpl_decoder.transformer.norm_final_attn.bias                (1024,)              1024
 smpl_decoder.smpl_token.weight                               (2, 1024)            2048
 smpl_decoder.scale_token.weight                              (1, 1024)            1024
-smpl_decoder.geometry_token.weight                           (1, 1024)            1024
-smpl_decoder.geometry_token_to_geometry.q_proj.weight        (512, 1024)          524288
-smpl_decoder.geometry_token_to_geometry.q_proj.bias          (512,)               512
-smpl_decoder.geometry_token_to_geometry.k_proj.weight        (512, 1024)          524288
-smpl_decoder.geometry_token_to_geometry.k_proj.bias          (512,)               512
-smpl_decoder.geometry_token_to_geometry.v_proj.weight        (512, 1024)          524288
-smpl_decoder.geometry_token_to_geometry.v_proj.bias          (512,)               512
-smpl_decoder.geometry_token_to_geometry.out_proj.weight      (1024, 512)          524288
-smpl_decoder.geometry_token_to_geometry.out_proj.bias        (1024,)              1024
-smpl_decoder.geometry_token_norm.weight                      (1024,)              1024
-smpl_decoder.geometry_token_norm.bias                        (1024,)              1024
 smpl_decoder.pose_head.layers.0.weight                       (1024, 1024)         1048576
 smpl_decoder.pose_head.layers.0.bias                         (1024,)              1024
 smpl_decoder.pose_head.layers.1.weight                       (132, 1024)          135168
