@@ -1,5 +1,7 @@
 import torch
 import numpy as np
+import torch.nn.functional as F
+from pathlib import Path
 
 
 @torch.no_grad()
@@ -64,12 +66,17 @@ def chamfer_distance(p1, p2):
     if p1.shape[0] == 0 or p2.shape[0] == 0:
         return torch.tensor(0.0, device=p1.device)
     dist = torch.cdist(p1, p2)  # (N, M)
-    cd = dist.min(dim=1)[0].mean() + dist.min(dim=0)[0].mean()
+    cd = dist.min(dim=0)[0].mean()
+    # dist.min(dim=1)[0].mean() + 
     return cd
 
 
-def _flatten_valid_camera_points(points):
-    """Convert camera-frame points to shape (N, 3) and filter invalid rows."""
+def _flatten_valid_camera_points(
+    points,
+    depth_percentile_range=(2.0, 98.0),
+    min_points_for_percentile=20,
+):
+    """Convert camera-frame points to shape (N, 3), filter invalid rows, and remove depth outliers."""
     pts = torch.as_tensor(points, dtype=torch.float32)
     if pts.numel() == 0:
         return torch.empty((0, 3), dtype=torch.float32)
@@ -82,7 +89,25 @@ def _flatten_valid_camera_points(points):
     valid = torch.isfinite(pts).all(dim=-1)
     non_zero = pts.abs().sum(dim=-1) > 0
     in_front = pts[:, 2] > 0
-    return pts[valid & non_zero & in_front]
+    pts = pts[valid & non_zero & in_front]
+
+    if pts.shape[0] < min_points_for_percentile:
+        return pts
+
+    if depth_percentile_range is None:
+        return pts
+
+    low_p, high_p = depth_percentile_range
+    if not (0.0 <= low_p < high_p <= 100.0):
+        raise ValueError(
+            f"depth_percentile_range must satisfy 0 <= low < high <= 100, got {depth_percentile_range}"
+        )
+
+    depth = pts[:, 2]
+    depth_low = torch.quantile(depth, low_p / 100.0)
+    depth_high = torch.quantile(depth, high_p / 100.0)
+    keep = (depth >= depth_low) & (depth <= depth_high)
+    return pts[keep]
 
 
 @torch.no_grad()
@@ -178,14 +203,198 @@ def render_visible_vertices_in_camera_frame(
 
     return ret
 
+
+def _project_and_filter_vertices_with_human_mask(vertices, intrinsics, human_mask):
+    """Keep only vertices whose projected pixels fall inside a human mask."""
+    verts = torch.as_tensor(vertices, dtype=torch.float32)
+    if verts.numel() == 0:
+        return verts
+
+    if intrinsics is None or human_mask is None:
+        return verts
+
+    K = torch.as_tensor(intrinsics, dtype=torch.float32)
+    if K.shape != (3, 3):
+        return verts
+
+    mask_2d = torch.as_tensor(human_mask)
+    if mask_2d.ndim > 2:
+        mask_2d = mask_2d.squeeze()
+    if mask_2d.ndim != 2:
+        return verts
+    mask_2d = mask_2d.bool()
+
+    z = verts[:, 2]
+    valid_z = torch.isfinite(z) & (z > 0)
+    if valid_z.sum() == 0:
+        return verts[:0]
+
+    x = verts[:, 0]
+    y = verts[:, 1]
+    fx, fy = K[0, 0], K[1, 1]
+    cx, cy = K[0, 2], K[1, 2]
+
+    u = fx * (x / z) + cx
+    v = fy * (y / z) + cy
+
+    u_idx = torch.round(u).long()
+    v_idx = torch.round(v).long()
+
+    H, W = mask_2d.shape
+    in_bounds = (u_idx >= 0) & (u_idx < W) & (v_idx >= 0) & (v_idx < H)
+    valid = valid_z & torch.isfinite(u) & torch.isfinite(v) & in_bounds
+    if valid.sum() == 0:
+        return verts[:0]
+
+    keep_mask = torch.zeros_like(valid)
+    valid_idx = torch.where(valid)[0]
+    keep_mask[valid_idx] = mask_2d[v_idx[valid_idx], u_idx[valid_idx]]
+    return verts[keep_mask]
+
+
+def _prepare_per_frame_items(data, num_frames, frame_mask=None, name="data"):
+    """Normalize input containers to per-frame list with optional frame filtering."""
+    if data is None:
+        return [None] * num_frames
+
+    if torch.is_tensor(data):
+        if frame_mask is not None:
+            frame_mask = frame_mask.bool()
+            if data.ndim >= 1 and data.shape[0] == frame_mask.shape[0]:
+                data = data[frame_mask]
+            elif data.ndim >= 2 and data.shape[1] == frame_mask.shape[0]:
+                data = data[:, frame_mask]
+
+        if data.ndim == 2 and data.shape == (3, 3):
+            return [data] * num_frames
+        if data.ndim >= 3 and data.shape[-2:] == (3, 3):
+            if data.ndim == 4 and data.shape[0] == 1:
+                data = data[0]
+            if data.shape[0] == num_frames:
+                return [data[i] for i in range(num_frames)]
+            raise ValueError(f"Mismatched frame count for {name}: expected {num_frames}, got {data.shape[0]}")
+
+        if data.ndim == 2:
+            if data.shape[0] == num_frames:
+                return [data[i] for i in range(num_frames)]
+            raise ValueError(f"Mismatched frame count for {name}: expected {num_frames}, got {data.shape[0]}")
+
+        if data.ndim == 3:
+            if data.shape[0] == num_frames:
+                return [data[i] for i in range(num_frames)]
+            if data.shape[0] == 1:
+                return [data[0]] * num_frames
+            raise ValueError(f"Mismatched frame count for {name}: expected {num_frames}, got {data.shape[0]}")
+
+        if data.ndim == 4:
+            if data.shape[0] == num_frames:
+                return [data[i] for i in range(num_frames)]
+            if data.shape[1] == num_frames:
+                data = data[0]
+                return [data[i] for i in range(num_frames)]
+            raise ValueError(f"Mismatched frame count for {name}: expected {num_frames}, got {data.shape[:2]}")
+
+        raise ValueError(f"Unsupported tensor shape for {name}: {tuple(data.shape)}")
+
+    items = list(data)
+    if frame_mask is not None:
+        items = [x for x, m in zip(items, frame_mask.tolist()) if m]
+
+    if len(items) == 1 and num_frames > 1:
+        return items * num_frames
+    if len(items) != num_frames:
+        raise ValueError(f"Mismatched frame count for {name}: expected {num_frames}, got {len(items)}")
+    return items
+
+
+def _depth_map_to_camera_point_map(depth_map, intrinsics):
+    """Unproject a depth map into camera-frame 3D points."""
+    depth = torch.as_tensor(depth_map, dtype=torch.float32)
+    if depth.ndim == 3 and depth.shape[-1] == 1:
+        depth = depth[..., 0]
+    if depth.ndim != 2:
+        raise ValueError(f"Expected depth map shape (H, W), got {tuple(depth.shape)}")
+
+    K = torch.as_tensor(intrinsics, dtype=torch.float32, device=depth.device)
+    if K.shape != (3, 3):
+        raise ValueError(f"Expected intrinsics shape (3, 3), got {tuple(K.shape)}")
+
+    H, W = depth.shape
+    ys, xs = torch.meshgrid(
+        torch.arange(H, device=depth.device, dtype=torch.float32),
+        torch.arange(W, device=depth.device, dtype=torch.float32),
+        indexing="ij",
+    )
+
+    fx, fy = K[0, 0], K[1, 1]
+    cx, cy = K[0, 2], K[1, 2]
+
+    x = (xs - cx) * depth / fx
+    y = (ys - cy) * depth / fy
+    point_map = torch.stack([x, y, depth], dim=-1)
+    valid_mask = torch.isfinite(point_map).all(dim=-1) & (depth > 0)
+    return point_map, valid_mask
+
+
+def _render_visible_point_map_in_camera_frame(vertices, faces, intrinsics, human_mask=None):
+    """Render the SMPL mesh to a depth map, unproject it, and keep visible human pixels."""
+    if intrinsics is None:
+        return torch.empty((0, 3), dtype=torch.float32)
+
+    from unish.utils.renderer import Renderer
+
+    render_device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    verts = torch.as_tensor(vertices, dtype=torch.float32, device=render_device)
+    K = torch.as_tensor(intrinsics, dtype=torch.float32, device=render_device)
+
+    width = max(int(round(float(K[0, 2]) * 2.0)), 1)
+    height = max(int(round(float(K[1, 2]) * 2.0)), 1)
+
+    renderer = Renderer(width, height, device=render_device, faces=faces, K=K)
+    renderer.create_camera(R=torch.eye(3, device=render_device), T=torch.zeros(3, device=render_device))
+
+    depth_map, render_mask = renderer.render_depth_only(verts)
+    point_map, valid_depth_mask = _depth_map_to_camera_point_map(depth_map, K)
+
+    keep_mask = render_mask.bool() & valid_depth_mask
+
+    if keep_mask.sum() == 0:
+        return torch.empty((0, 3), dtype=torch.float32)
+
+    return point_map[keep_mask]
+
+
+def _save_points_to_ply(points, file_path):
+    """Save points with shape (N, 3) to an ASCII PLY file."""
+    pts = torch.as_tensor(points, dtype=torch.float32).detach().cpu()
+    if pts.numel() == 0:
+        pts = torch.empty((0, 3), dtype=torch.float32)
+    elif pts.ndim != 2 or pts.shape[-1] != 3:
+        pts = pts.reshape(-1, 3)
+
+    with open(file_path, "w", encoding="utf-8") as f:
+        f.write("ply\n")
+        f.write("format ascii 1.0\n")
+        f.write(f"element vertex {pts.shape[0]}\n")
+        f.write("property float x\n")
+        f.write("property float y\n")
+        f.write("property float z\n")
+        f.write("end_header\n")
+        for p in pts:
+            f.write(f"{float(p[0]):.8f} {float(p[1]):.8f} {float(p[2]):.8f}\n")
+
 @torch.no_grad()
 def compute_camcoord_human_scene_synchronize_metrics(
     batch,
     faces,
     valid_human_points_cam_list,
+    pred_intrinsics=None,
+    human_mask_list=None,
     mask=None,
     azimuth_bins=720,
     elevation_bins=360,
+    depth_percentile_range=[(0.0, 100.0), (5.0, 95.0), (10.0, 90.0)],
+    min_points_for_percentile=20,
 ):
     """
     Compute frame-wise chamfer distance between visible predicted vertices and valid human camera-frame points.
@@ -194,52 +403,130 @@ def compute_camcoord_human_scene_synchronize_metrics(
         batch: contains "pred_verts" in camera coordinates with shape (N, V, 3)
         faces: mesh faces (F, 3)
         valid_human_points_cam_list: list/array/tensor with per-frame points (..., 3)
+        pred_intrinsics: optional predicted intrinsics per frame (..., 3, 3)
+        human_mask_list: optional human mask per frame (..., H, W), used to filter projected visible vertices
         mask: optional frame-validity mask
+        depth_percentile_range: (low, high) percentile range on depth (z) to reject outlier points
+        min_points_for_percentile: minimum number of points to enable percentile filtering
     Returns:
-        np.ndarray: (N_valid,) frame-wise chamfer distance
+        dict[str, np.ndarray]:
+            - "chamfer_abs": frame-wise absolute chamfer distance (meters)
+            - "chamfer_norm_pct": frame-wise normalized chamfer percentage
+            - "xy_scale_mse": frame-wise XY variance L1 error from the rendered point map (legacy key name)
+            - "chamfer": alias of "chamfer_abs" for backward compatibility
+            - additional per-threshold keys with suffix "_p{low}_{high}", e.g.:
+                "chamfer_abs_p0_100", "xy_scale_mse_p5_95"
     """
-    verts = batch["pred_verts"].cpu()  # (N, V, 3)
+    def _format_pct_suffix(low_p, high_p):
+        def _fmt(v):
+            if float(v).is_integer():
+                return str(int(v))
+            return str(v).replace(".", "p")
 
-    if mask is not None:
-        mask = mask.cpu().bool()
-        verts = verts[mask].clone()
-        if torch.is_tensor(valid_human_points_cam_list):
-            valid_human_points_cam_list = valid_human_points_cam_list[mask]
-        else:
-            valid_human_points_cam_list = [p for p, m in zip(valid_human_points_cam_list, mask.tolist()) if m]
+        return f"p{_fmt(low_p)}_{_fmt(high_p)}"
 
-    if torch.is_tensor(valid_human_points_cam_list):
-        if valid_human_points_cam_list.ndim == 4:
-            points_per_frame = [valid_human_points_cam_list[i] for i in range(valid_human_points_cam_list.shape[0])]
-        elif valid_human_points_cam_list.ndim == 3:
-            points_per_frame = [valid_human_points_cam_list[i] for i in range(valid_human_points_cam_list.shape[0])]
+    # Allow both a single percentile range tuple (low, high) and multiple ranges
+    if depth_percentile_range is None:
+        depth_percentile_ranges = [None]
+    elif isinstance(depth_percentile_range, (list, tuple)):
+        if (
+            len(depth_percentile_range) == 2
+            and all(isinstance(x, (int, float)) for x in depth_percentile_range)
+        ):
+            depth_percentile_ranges = [tuple(float(x) for x in depth_percentile_range)]
         else:
-            raise ValueError(f"Unsupported tensor shape for valid_human_points_cam_list: {tuple(valid_human_points_cam_list.shape)}")
+            depth_percentile_ranges = []
+            for r in depth_percentile_range:
+                if r is None:
+                    depth_percentile_ranges.append(None)
+                elif isinstance(r, (list, tuple)) and len(r) == 2 and all(isinstance(x, (int, float)) for x in r):
+                    depth_percentile_ranges.append((float(r[0]), float(r[1])))
+                else:
+                    raise ValueError(
+                        "depth_percentile_range must be (low, high) or a list of (low, high), "
+                        f"got invalid element: {r}"
+                    )
+            if len(depth_percentile_ranges) == 0:
+                raise ValueError("depth_percentile_range list is empty")
     else:
-        points_per_frame = list(valid_human_points_cam_list)
-
-    assert len(points_per_frame) == verts.shape[0], (f"Mismatched frame count: verts={verts.shape[0]}, points={len(points_per_frame)}")
-
-    frame_cd = []
-    for i in range(verts.shape[0]):
-        render_ret = render_visible_vertices_in_camera_frame(
-            verts[i],
-            faces=faces,
-            azimuth_bins=azimuth_bins,
-            elevation_bins=elevation_bins,
-            return_maps=False,
+        raise ValueError(
+            "depth_percentile_range must be None, (low, high), or a list of (low, high), "
+            f"got {type(depth_percentile_range)}"
         )
-        visible_human_verts = render_ret["visible_vertices"]
-        target_points = _flatten_valid_camera_points(points_per_frame[i])
 
-        if visible_human_verts.shape[0] == 0 or target_points.shape[0] == 0:
-            frame_cd.append(torch.tensor(0.0, dtype=torch.float32))
-            continue
+    verts = batch["pred_verts"].cpu()  # (N, V, 3)
+    frame_mask = None
+    if mask is not None:
+        frame_mask = mask.cpu().bool()
+        verts = verts[frame_mask].clone()
 
-        cd = chamfer_distance(visible_human_verts, target_points)
-        frame_cd.append(cd)
+    num_frames = verts.shape[0]
+    points_per_frame = _prepare_per_frame_items(valid_human_points_cam_list, num_frames=num_frames, frame_mask=frame_mask, name="valid_human_points_cam_list")
+    intrinsics_per_frame = _prepare_per_frame_items(pred_intrinsics, num_frames=num_frames, frame_mask=frame_mask, name="pred_intrinsics")
+    human_masks_per_frame = _prepare_per_frame_items(human_mask_list, num_frames=num_frames, frame_mask=frame_mask, name="human_mask_list")
 
-    return torch.stack(frame_cd, dim=0).cpu().numpy()
+    frame_metrics_by_range = {}
+    suffixes = []
+    for r in depth_percentile_ranges:
+        if r is None:
+            suffix = "pnone"
+        else:
+            suffix = _format_pct_suffix(r[0], r[1])
+        suffixes.append(suffix)
+        frame_metrics_by_range[suffix] = {
+            "chamfer_abs": [],
+            "chamfer_norm_pct": [],
+            "xy_scale_mse": [],
+        }
+
+    debug_dir = Path("./debug_ply")
+    debug_dir.mkdir(exist_ok=True)
+    for i in range(verts.shape[0]):
+        point_map_verts = _render_visible_point_map_in_camera_frame(verts[i], faces=faces, intrinsics=intrinsics_per_frame[i], human_mask=None)
+
+        # point_map_ply_path = debug_dir / f"frame_{i:06d}_point_map_verts.ply"
+        # _save_points_to_ply(point_map_verts, point_map_ply_path)
+
+        for r, suffix in zip(depth_percentile_ranges, suffixes):
+            target_points = _flatten_valid_camera_points(points_per_frame[i], depth_percentile_range=r, min_points_for_percentile=min_points_for_percentile)
+            # target_points_ply_path = debug_dir / f"frame_{i:06d}_target_points_{suffix}.ply"
+            # _save_points_to_ply(target_points, target_points_ply_path)
+            if point_map_verts.shape[0] == 0 or target_points.shape[0] == 0:
+                zero = torch.tensor(0.0, dtype=torch.float32)
+                frame_metrics_by_range[suffix]["chamfer_abs"].append(zero)
+                frame_metrics_by_range[suffix]["chamfer_norm_pct"].append(zero)
+                frame_metrics_by_range[suffix]["xy_scale_mse"].append(zero)
+                continue
+
+            target_points_for_metric = target_points.to(point_map_verts.device)
+
+            cd_abs = chamfer_distance(point_map_verts, target_points_for_metric)
+            mean_depth = target_points_for_metric[:, 2].mean()
+            if torch.isfinite(mean_depth) and mean_depth > 1e-8:
+                cd_norm_pct = (cd_abs / mean_depth) * 100.0
+            else:
+                cd_norm_pct = torch.tensor(0.0, dtype=torch.float32)
+
+            point_map_xy_var = point_map_verts[:, :2].var(dim=0, unbiased=False)
+            target_xy_var = target_points_for_metric[:, :2].var(dim=0, unbiased=False)
+            xy_scale_mse = (point_map_xy_var - target_xy_var).abs().mean()
+
+            frame_metrics_by_range[suffix]["chamfer_abs"].append(cd_abs.detach().cpu().float())
+            frame_metrics_by_range[suffix]["chamfer_norm_pct"].append(cd_norm_pct.detach().cpu().float())
+            frame_metrics_by_range[suffix]["xy_scale_mse"].append(xy_scale_mse.detach().cpu().float())
+
+    # Build return dict with both backward-compatible keys and per-threshold keys
+    ret = {}
+    for suffix in suffixes:
+        chamfer_abs = torch.stack(frame_metrics_by_range[suffix]["chamfer_abs"], dim=0).cpu().numpy()
+        chamfer_norm_pct = torch.stack(frame_metrics_by_range[suffix]["chamfer_norm_pct"], dim=0).cpu().numpy()
+        xy_scale_mse = torch.stack(frame_metrics_by_range[suffix]["xy_scale_mse"], dim=0).cpu().numpy()
+
+        ret[f"chamfer_abs_{suffix}"] = chamfer_abs
+        ret[f"chamfer_norm_pct_{suffix}"] = chamfer_norm_pct
+        ret[f"xy_scale_mse_{suffix}"] = xy_scale_mse
+
+    return ret
 
 
 @torch.no_grad()

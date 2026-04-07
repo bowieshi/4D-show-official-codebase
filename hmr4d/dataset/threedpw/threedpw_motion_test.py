@@ -13,6 +13,44 @@ from hmr4d.configs import MainStore, builds
 VID_HARD = []
 # VID_HARD = ["downtown_bar_00_1"]
 
+# 'downtown_car_00_0', 
+# 'downtown_car_00_1', 
+# 'downtown_walkUphill_00_0',
+# 'downtown_cafe_00_0',
+# 'downtown_cafe_00_1',
+# 'downtown_upstairs_00_0',
+# 'downtown_windowShopping_00_0',
+# 'downtown_arguing_00_0',
+# 'downtown_arguing_00_1',
+# 'downtown_runForBus_01_0',
+# 'downtown_runForBus_01_1',
+# 'flat_packBags_00_0',
+# 'downtown_weeklyMarket_00_0',
+# 'office_phoneCall_00_0',
+# 'office_phoneCall_00_1',
+# 'downtown_warmWelcome_00_0',
+# 'downtown_warmWelcome_00_1',
+# 'downtown_bar_00_0',
+# 'downtown_bar_00_1',
+# 'downtown_rampAndStairs_00_0',
+# 'downtown_rampAndStairs_00_1',
+# 'outdoors_fencing_01_0',
+# 'downtown_runForBus_00_0',
+# 'downtown_runForBus_00_1',
+# 'downtown_bus_00_0',
+# 'downtown_bus_00_1',
+# 'downtown_sitOnStairs_00_0',
+# 'downtown_sitOnStairs_00_1',
+# 'flat_guitar_01_0',
+# 'downtown_walking_00_0',
+# 'downtown_walking_00_1',
+# 'downtown_downstairs_00_0',
+# 'downtown_enterShop_00_0',
+# 'downtown_walkBridge_01_0',
+# 'downtown_stairs_00_0',
+# 'downtown_crossStreets_00_0',
+# 'downtown_crossStreets_00_1'
+
 
 class ThreedpwSmplFullSeqDataset(data.Dataset):
     def __init__(self, flip_test=False, skip_invalid=False):

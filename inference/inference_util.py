@@ -78,40 +78,66 @@ def quat_to_aa(quaternion: torch.Tensor) -> torch.Tensor:
     axis_angle[:, 2] = z * k
     return axis_angle
 
-def load_model(checkpoint_path=None, cfg=None, mode="inference"):
+def load_model(checkpoint_path=None, cfg=None, model_type="unish", mode="inference"):
     """
     Load the trained model.
     Supports loading from local path OR automatic download from Hugging Face.
     """
     
     logger.info("Creating model...")
-    # model = VDPM(cfg)
-    model = VGGT(cfg, mode=mode)
-
-    # if checkpoint_path is None:
-    #     logger.info(f"No checkpoint_path provided. Downloading default model from HuggingFace")
-    #     checkpoint_path = hf_hub_download(repo_id="Murphyyyy/UniSH/UniSH", filename="checkpoints/unish_release.safetensors")
+    if model_type == "vggt":
+        model = VGGT(cfg, mode=mode)
+        logger.info(f"Loading model weights from {checkpoint_path}...")
         
-    # elif not os.path.exists(checkpoint_path):
-    #     logger.info(f"File '{checkpoint_path}' not found locally. Trying to download from Hugging Face...")
-    #     try:
-    #         checkpoint_path = hf_hub_download(repo_id="Murphyyyy/UniSH", filename="checkpoints/unish_release.safetensors")
-    #     except Exception as e:
-    #         raise FileNotFoundError(f"Checkpoint not found locally at '{checkpoint_path}' and failed to download from HuggingFace'. Error: {e}")
+        if checkpoint_path.endswith(('.safetensor', '.safetensors')):
+            checkpoint = load_file(checkpoint_path)
+        else:
+            checkpoint = torch.load(checkpoint_path, map_location='cpu')
+        
+        # Load model state
+        model_state_dict = checkpoint["model"] if "model" in checkpoint else checkpoint
+        missing, unexpected = model.load_state_dict(
+            model_state_dict, strict=False
+        )
+        logging.info(f"Model state loaded. Missing keys: {missing or 'None'}. Unexpected keys: {unexpected or 'None'}.")  
+    
+    elif model_type == "unish":
+        from unish.pipeline import UniSHPipeline
+        model = UniSHPipeline()
 
-    logger.info(f"Loading model weights from {checkpoint_path}...")
-    
-    if checkpoint_path.endswith(('.safetensor', '.safetensors')):
-        checkpoint = load_file(checkpoint_path)
-    else:
-        checkpoint = torch.load(checkpoint_path, map_location='cpu')
-    
-    # Load model state
-    model_state_dict = checkpoint["model"] if "model" in checkpoint else checkpoint
-    missing, unexpected = model.load_state_dict(
-        model_state_dict, strict=False
-    )
-    logging.info(f"Model state loaded. Missing keys: {missing or 'None'}. Unexpected keys: {unexpected or 'None'}.")    
+        if checkpoint_path is None:
+            logger.info(f"No checkpoint_path provided. Downloading default model from HuggingFace")
+            checkpoint_path = hf_hub_download(repo_id="Murphyyyy/UniSH/UniSH", filename="checkpoints/unish_release.safetensors")
+            
+        elif not os.path.exists(checkpoint_path):
+            logger.info(f"File '{checkpoint_path}' not found locally. Trying to download from Hugging Face...")
+            try:
+                checkpoint_path = hf_hub_download(repo_id="Murphyyyy/UniSH", filename="checkpoints/unish_release.safetensors")
+            except Exception as e:
+                raise FileNotFoundError(f"Checkpoint not found locally at '{checkpoint_path}' and failed to download from HuggingFace'. Error: {e}")
+
+        logger.info(f"Loading model weights from {checkpoint_path}...")
+        
+        if checkpoint_path.endswith(('.safetensor', '.safetensors')):
+            state_dict = load_file(checkpoint_path)
+        else:
+            state_dict = torch.load(checkpoint_path, map_location='cpu')
+        
+        model.load_state_dict(state_dict, strict=True)
+
+        weight_dtype = torch.bfloat16
+        if weight_dtype != torch.float32:
+            logger.info(f"Casting model to {weight_dtype}...")
+            for module in model.modules():
+                if hasattr(module, 'weight') and module.weight is not None:
+                    module.weight.data = module.weight.data.to(dtype=weight_dtype)
+                if hasattr(module, 'bias') and module.bias is not None:
+                    module.bias.data = module.bias.data.to(dtype=weight_dtype)
+                
+                for param_name, param in module.named_parameters(recurse=False):
+                    if param_name not in ['weight', 'bias']:
+                        param.data = param.data.to(dtype=weight_dtype)
+  
     return model
 
 def resize_frames(frames, target_size=518):
@@ -907,7 +933,7 @@ def extract_frames_from_video(video_path, fps, start_idx=None, end_idx=None):
     return frames
 
 
-def segment_human_with_bbx(frames, bbx, sam2_model="facebook/sam2-hiera-large"):
+def segment_human_with_bbx(frames, bbx, sam2_model="facebook/sam2-hiera-large", mask_save_dir=None):
     """
     Segment human using provided bounding boxes + SAM2 video segmentation
 
@@ -972,6 +998,13 @@ def segment_human_with_bbx(frames, bbx, sam2_model="facebook/sam2-hiera-large"):
 
             masks.append(mask)
 
+            if mask_save_dir is not None:
+                os.makedirs(mask_save_dir, exist_ok=True)
+                frame_name = f"image_{out_frame_idx:05d}.png"
+                Image.fromarray(mask.astype(np.uint8) * 255, mode="L").save(
+                    os.path.join(mask_save_dir, frame_name)
+                )
+
         del predictor
         torch.cuda.empty_cache()
 
@@ -986,55 +1019,149 @@ def segment_human_with_bbx(frames, bbx, sam2_model="facebook/sam2-hiera-large"):
 
     return human_masks
 
-def process_images_list(images_path_list, human_bbx, target_size=518, yolo_ckpt="yolo11n.pt", sam2_model="facebook/sam2-hiera-large"):
+
+def _normalize_unish_human_boxes(human_bbx):
+    """Normalize unish ground-truth human boxes to shape (1, F, 4) in normalized xyxy format."""
+    human_boxes = torch.as_tensor(human_bbx, dtype=torch.float32)
+
+    if human_boxes.ndim == 2 and human_boxes.shape[-1] == 4:
+        human_boxes = human_boxes.unsqueeze(0)
+
+    if human_boxes.ndim != 3 or human_boxes.shape[-1] != 4:
+        raise ValueError(
+            f"human_bbx must have shape (F, 4) or (1, F, 4) in normalized xyxy format, got {tuple(human_boxes.shape)}"
+        )
+
+    return human_boxes
+
+def process_images_list(images_path_list, human_bbx, masks_path_list=None, target_size=518, bbox_scale=1.0, yolo_ckpt="yolo11n.pt", sam2_model="facebook/sam2-hiera-large", model_type="vggt"):
     """Process video by extracting frames at specified fps
 
     Args:
         images_path_list: List of paths to image files
-        fps: Target fps for frame extraction
-        human_idx: Human index for segmentation
+        human_bbx: Ground-truth human bounding boxes in normalized xyxy format, shape (F, 4) or (1, F, 4)
+        masks_path_list: Optional list of ground-truth mask paths, one per frame
         target_size: Target size for frame processing (default: 518)
-        bbox_scale: Scale factor for bounding box size (default: 1.0)
-        start_idx: Start frame index (default: None, process from beginning)
-        end_idx: End frame index (default: None, process to end)
-        original_fps: Original fps of the image sequence (default: 30.0, used only for directory input)
+        bbox_scale: Scale factor for bounding-box-based patch extraction
         yolo_ckpt: Path to YOLO checkpoint
         sam2_model: SAM2 model name
     """
-    # Step 1: Extract frames
-    frames = []
-    origin_size = None
-    for i in range(len(images_path_list)):
-        image_path = images_path_list[i]
-        if not os.path.exists(image_path):
-            raise FileNotFoundError(f"Image file not found: {image_path}")
-        frame = cv2.imread(image_path)
-        frames.append(frame)
-        if origin_size is None:
-            origin_size = frame.shape[:2]  # (H, W)
-    
-    num_frames = len(frames)
-    human_masks = segment_human_with_bbx(frames, human_bbx, sam2_model=sam2_model)
-    # frame: (1, num_frames, 3, H, W)
-    # human_boxes: (1, num_frames, 4) in xyxy format ranging from 0 to 1
-    # human_masks: (1, num_frames, H, W)
+    if model_type == "vggt":
+        # Step 1: Extract frames
+        frames = []
+        origin_size = None
+        for i in range(len(images_path_list)):
+            image_path = images_path_list[i]
+            if not os.path.exists(image_path):
+                raise FileNotFoundError(f"Image file not found: {image_path}")
+            frame = cv2.imread(image_path)
+            frames.append(frame)
+            if origin_size is None:
+                origin_size = frame.shape[:2]  # (H, W)
 
-    # Step 3: Resize frames
-    rgbs = resize_frames(frames, target_size)
+        num_frames = len(frames)
+        if masks_path_list is not None:
+            human_masks = []
+            for mask_path in masks_path_list:
+                if not os.path.exists(mask_path):
+                    raise FileNotFoundError(f"Mask file not found: {mask_path}")
+                mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
+                human_masks.append(mask)
+            human_masks = torch.tensor(np.stack(human_masks)).unsqueeze(0)  # (1, num_frames, H, W)
+        else:
+            human_masks = segment_human_with_bbx(frames, human_bbx, sam2_model=sam2_model) * 255.0
+        # frame: (1, num_frames, 3, H, W)
+        # human_boxes: (1, num_frames, 4) in xyxy format ranging from 0 to 1
+        # human_masks: (1, num_frames, H, W)
 
-    return {
-        'images': rgbs,
-        'human_masks': human_masks,
-        'origin_size': origin_size
-    }
+        # Step 3: Resize frames
+        rgbs = resize_frames(frames, target_size)
+        return {
+            'images': rgbs,
+            'human_masks': human_masks,
+            'origin_size': origin_size
+        }
 
-def process_video(video_path, fps, human_idx, target_size=518, bbox_scale=1.0, start_idx=None, end_idx=None, original_fps=30.0, yolo_ckpt="yolo11n.pt", sam2_model="facebook/sam2-hiera-large"):
+    elif model_type == "unish":
+        # Step 1: Load frames from the provided image list
+        frames = []
+        origin_size = None
+        for image_path in images_path_list:
+            if not os.path.exists(image_path):
+                raise FileNotFoundError(f"Image file not found: {image_path}")
+
+            frame = cv2.imread(image_path)
+            if frame is None:
+                raise ValueError(f"Failed to read image file: {image_path}")
+
+            frames.append(frame)
+            if origin_size is None:
+                origin_size = frame.shape[:2]  # (H, W)
+
+        if len(frames) == 0:
+            raise ValueError("No frames loaded from images_path_list")
+
+        human_boxes = _normalize_unish_human_boxes(human_bbx)
+
+        if human_boxes.shape[1] != len(frames):
+            raise ValueError(
+                f"human_bbx frame count ({human_boxes.shape[1]}) must match images_path_list length ({len(frames)})"
+            )
+
+        if masks_path_list is not None:
+            if len(masks_path_list) != len(frames):
+                raise ValueError(
+                    f"masks_path_list length ({len(masks_path_list)}) must match images_path_list length ({len(frames)})"
+                )
+
+            human_masks = []
+            for mask_path in masks_path_list:
+                if not os.path.exists(mask_path):
+                    raise FileNotFoundError(f"Mask file not found: {mask_path}")
+
+                mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
+                if mask is None:
+                    raise ValueError(f"Failed to read mask file: {mask_path}")
+                human_masks.append(mask > 0)
+
+            human_masks = torch.from_numpy(np.stack(human_masks)).unsqueeze(0)
+        else:
+            human_masks = segment_human_with_bbx(
+                frames,
+                human_boxes[0],
+                sam2_model=sam2_model,
+            )
+
+        # Step 3: Resize frames
+        rgbs = resize_frames(frames, target_size)
+
+        # Step 4: Generate human patches and bbox info
+        # human_boxes: tensor of shape (num_humans, num_frames, 4) in normalized xyxy format
+        rgbs_patch, bbox_info = generate_patches_and_bbox(rgbs, human_boxes, box_scale=bbox_scale)
+
+        # Step 5: Prepare return data
+        first_path = images_path_list[0]
+        seq_name = os.path.basename(os.path.dirname(first_path)) or os.path.splitext(os.path.basename(first_path))[0]
+        selected_views = list(range(len(frames)))
+        return {
+            'seq_name': seq_name,
+            'images': rgbs,
+            'human_patches': rgbs_patch,
+            'bbox_info': bbox_info,
+            'selected_views': selected_views,
+            'human_boxes': human_boxes,
+            'human_masks': human_masks,
+            'origin_size': origin_size,
+        }
+
+def process_video(video_path, fps, human_idx, downsample_rate=1, target_size=518, bbox_scale=1.0, start_idx=None, end_idx=None, original_fps=30.0, yolo_ckpt="yolo11n.pt", sam2_model="facebook/sam2-hiera-large"):
     """Process video by extracting frames at specified fps
 
     Args:
         video_path: Path to video file or directory
         fps: Target fps for frame extraction
         human_idx: Human index for segmentation
+        downsample_rate: Rate at which to downsample frames (default: 1)
         target_size: Target size for frame processing (default: 518)
         bbox_scale: Scale factor for bounding box size (default: 1.0)
         start_idx: Start frame index (default: None, process from beginning)
@@ -1047,6 +1174,12 @@ def process_video(video_path, fps, human_idx, target_size=518, bbox_scale=1.0, s
     frames, human_boxes, human_masks = extract_frames(
         video_path, fps, human_idx, start_idx=start_idx, end_idx=end_idx, original_fps=original_fps,
         yolo_ckpt=yolo_ckpt, sam2_model=sam2_model)
+
+    # Step 2: Downsample frames
+    if downsample_rate > 1:
+        frames = frames[::downsample_rate]
+        human_boxes = human_boxes[:, ::downsample_rate]
+        human_masks = human_masks[:, ::downsample_rate]
 
     # Step 3: Resize frames
     rgbs = resize_frames(frames, target_size)
@@ -1072,6 +1205,120 @@ def process_video(video_path, fps, human_idx, target_size=518, bbox_scale=1.0, s
         'human_masks': human_masks,
     }
 
+def run_inference_unish(unish_model, data_dict, device, chunk_size=100):
+    """Run inference on the loaded scene data - processed for single human"""
+    seq_name = data_dict['seq_name']
+    rgbs = data_dict['images'].to(device)
+    # [1, num_frames, 3, 256, 256]
+    human_patches = data_dict['human_patches'].to(device)
+    # [1, num_frames, 3]
+    bbox_info = data_dict['bbox_info'].to(device)
+    selected_views = data_dict['selected_views']
+
+    total_frames = rgbs.shape[0]
+    human_idx = 0
+
+    # Initialize lists to store chunk results
+    chunk_results = {
+        'depth': [],
+        'point_map': [],
+        'extrinsics': [],
+        'pred_intrinsics': [],
+        'depth_conf': [],
+        'pred_pose_aa': [],
+        'pred_trans_cam': [],
+        'pred_betas': [],
+    }
+
+    # Process frames in chunks
+    num_chunks = (total_frames + chunk_size -
+                  1) // chunk_size  # Ceiling division
+    for chunk_idx in range(num_chunks):
+        start_idx = chunk_idx * chunk_size
+        end_idx = min(start_idx + chunk_size, total_frames)
+
+        # Extract chunk data
+        rgbs_chunk = rgbs[start_idx:end_idx]  # [chunk_frames, 3, H, W]
+        # [chunk_frames, 3, 256, 256]
+        human_patches_chunk = human_patches[human_idx, start_idx:end_idx]
+        bbox_info_chunk = bbox_info[human_idx,
+                                    start_idx:end_idx]  # [chunk_frames, 3]
+
+        # Add batch dimension for model input
+        rgbs_batched = rgbs_chunk.unsqueeze(
+            0)  # [1, chunk_frames, 3, H, W]
+        human_patches_single = human_patches_chunk.unsqueeze(
+            0).to(torch.bfloat16)  # [1, chunk_frames, 3, 256, 256]
+        bbox_info_single = bbox_info_chunk.unsqueeze(
+            0)  # [1, chunk_frames, 3]
+
+        input_dict = {
+            "images": rgbs_batched,
+            "human_patches": human_patches_single,
+            "bbox_info": bbox_info_single,
+        }
+
+        unish_model.eval()
+        with torch.no_grad():
+            predictions = unish_model.inference(input_dict)
+
+            # Store chunk predictions (remove batch dimension and move to CPU)
+            chunk_results['depth'].append(
+                predictions["depth_map"].squeeze(0).cpu())  # [chunk_frames, H, W, 1]
+            chunk_results['point_map'].append(
+                predictions["point_map"].squeeze(0).cpu())  # [chunk_frames, H, W, 3]
+            chunk_results['extrinsics'].append(
+                predictions["w2cs_cano"].squeeze(0).cpu())  # [chunk_frames, 4, 4]
+            chunk_results['pred_intrinsics'].append(
+                predictions["intrinsics"].squeeze(0).cpu())  # [chunk_frames, 3, 3]
+            chunk_results['depth_conf'].append(
+                predictions["point_conf"].squeeze(0).cpu())  # [chunk_frames, H, W, 1]
+            chunk_results['pred_pose_aa'].append(
+                predictions["pose_cam"].squeeze(0).cpu())  # [chunk_frames, 165]
+            chunk_results['pred_trans_cam'].append(
+                predictions["trans_cam"].squeeze(0).cpu())  # [chunk_frames, 3]
+            chunk_results['pred_betas'].append(
+                predictions["betas"].squeeze(0).cpu())  # [chunk_frames, 10]
+
+    # Concatenate all chunk results
+    human_result = {}
+    for key in chunk_results:
+        # Concatenate along frame dimension
+        human_result[key] = torch.cat(chunk_results[key], dim=0)
+    human_result["depth"] = human_result["depth"].unsqueeze(-1)  # [S, H, W, 1]
+    # Transform pred_trans_cam from camera coordinates to world coordinates
+    # Create SMPL dict for transformation
+    smpl_dict = {
+        # Add batch dimension: [1, S, 165]
+        'pose_cam': human_result['pred_pose_aa'].unsqueeze(0),
+        # Add batch dimension: [1, S, 3]
+        'trans_cam': human_result['pred_trans_cam'].unsqueeze(0),
+        # Add batch dimension: [1, S, 10]
+        'betas': human_result['pred_betas'].unsqueeze(0)
+    }
+
+    # Transform to world coordinates using extrinsics
+    smpl_world_dict = transform_smpl(smpl_dict, human_result['extrinsics'].unsqueeze(
+        0))  # Add batch dimension to extrinsics
+
+    # Extract world coordinates (remove batch dimension)
+    human_result['pred_trans_world'] = smpl_world_dict['trans_world'].squeeze(
+        0)  # [S, 3]
+    human_result['pred_pose_world_aa'] = smpl_world_dict['pose_world'].squeeze(
+        0)  # [S, 165]
+
+    main_result = human_result
+
+    # Add metadata
+    main_result['seq_name'] = seq_name
+    main_result['selected_views'] = selected_views
+    # Add original RGB images for point cloud coloring
+    main_result['rgb_images'] = data_dict['images'].cpu()
+    # Add human segmentation masks for point cloud separation
+    main_result['human_masks'] = data_dict['human_masks']
+    # Add human bounding boxes for visualization
+    main_result['human_boxes'] = data_dict['human_boxes']
+    return main_result
 
 def run_inference(vdpm_model, data_dict, device, chunk_size=30, chunk_overlap=10, use_gt_intri=False, fix_cam=False):
     """Run inference on the loaded scene data with overlap-aligned chunking for single human."""
@@ -1803,6 +2050,7 @@ def extract_human_points_from_results(results):
     point_map = unproject_depth_map_to_point_map(depth, identity_extrinsics, intrinsics)  # [S, H, W, 3] - Camera coordinates
     depth_conf = results['depth_conf']  # [S, H, W, 1]
     human_masks = results['human_masks']  # [num_humans, S, H, W]
+    valid_points_cam_list = []
     valid_points_world_list = []
     for frame_idx in range(point_map.shape[0]):
         # [H, W, 3] - Camera coordinates
@@ -1828,8 +2076,9 @@ def extract_human_points_from_results(results):
         valid_mask = (frame_conf > 0.05) & combined_human_mask.astype(bool)
         valid_points_world = frame_points_world[valid_mask]
         valid_points_world_list.append(valid_points_world)
+        valid_points_cam_list.append(frame_points[valid_mask])
 
-    return valid_points_world_list
+    return valid_points_cam_list, valid_points_world_list
 
                 # # Get colors from RGB image if available
                 # if rgb_images is not None and frame_idx < rgb_images.shape[0]:

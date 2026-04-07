@@ -66,8 +66,6 @@ class EmdbSmplFullSeqDataset(data.Dataset):
 
         P_number = vid.split("_")[0]
         seq_name = "_".join(vid.split("_")[1:])
-        print("vid: ", vid)
-        print("start-end: ", start, end)
 
         images_path = os.path.join(self.dataset_root, P_number, seq_name, "images")
         images_list = []

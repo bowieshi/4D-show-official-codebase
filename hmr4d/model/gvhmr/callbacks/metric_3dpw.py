@@ -7,7 +7,7 @@ from einops import einsum, rearrange
 from hmr4d.configs import MainStore, builds
 from hmr4d.utils.pylogger import Log
 from hmr4d.utils.comm.gather import all_gather
-from hmr4d.utils.eval.eval_utils import compute_camcoord_metrics, as_np_array
+from hmr4d.utils.eval.eval_utils import compute_camcoord_human_scene_synchronize_metrics, compute_camcoord_metrics, as_np_array
 from hmr4d.utils.smplx_utils import make_smplx
 from hmr4d.utils.vis.cv2_utils import cv2, draw_bbx_xys_on_image_batch, draw_coco17_skeleton_batch
 from hmr4d.utils.vis.renderer_utils import simple_render_mesh_background
@@ -25,6 +25,15 @@ class ThreeDPWMetricMocap(pl.Callback):
             "mpjpe": {},
             "pve": {},
             "accel": {},
+            "chamfer_abs_p0_100": {},
+            "chamfer_norm_pct_p0_100": {},
+            "xy_scale_mse_p0_100": {},
+            "chamfer_abs_p5_95": {},
+            "chamfer_norm_pct_p5_95": {},
+            "xy_scale_mse_p5_95": {},
+            "chamfer_abs_p10_90": {},
+            "chamfer_norm_pct_p10_90": {},
+            "xy_scale_mse_p10_90": {},
         }
 
         # SMPLX and SMPL
@@ -87,9 +96,22 @@ class ThreeDPWMetricMocap(pl.Callback):
             "target_verts": target_c_verts,
         }
         camcoord_metrics = compute_camcoord_metrics(batch_eval, mask=mask, pelvis_idxs=[2, 3])
+        human_scene_synchronize_metric = compute_camcoord_human_scene_synchronize_metrics(
+            batch_eval,
+            faces=self.faces_smpl,
+            valid_human_points_cam_list=outputs["valid_human_points_cam_list"],
+            pred_intrinsics=outputs["pred_intrinsics"],
+            human_mask_list=outputs["human_masks"], 
+            mask=mask,
+        )
         for k in camcoord_metrics:
             self.metric_aggregator[k][vid] = as_np_array(camcoord_metrics[k])
             print("[Seq Metric] ", k, camcoord_metrics[k].mean().item(), " for ", vid)
+    
+        for metric_key, metric_value in human_scene_synchronize_metric.items():
+            if metric_key in self.metric_aggregator:
+                self.metric_aggregator[metric_key][vid] = as_np_array(metric_value)
+                print("[Seq Metric] ", metric_key, metric_value.mean().item(), " for ", vid)
 
         if False:  # Render incam (simple)
             meta_render = batch["meta_render"][0]

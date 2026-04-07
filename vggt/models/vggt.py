@@ -472,26 +472,26 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
         self.densepose_head = None
         self.human_depth_token_decoder = None
         self.depth_mask_feature_fusers = None
-        if self.cfg.stage == "pretrain" or self.mode == "inference":
-            self.point_head = DPTHead(dim_in=2 * embed_dim, output_dim=4, activation="inv_log", conf_activation="expp1")
-            self.depth_head = DPTHead(dim_in=2 * embed_dim, output_dim=2, activation="exp", conf_activation="expp1")
-            self.densepose_head = DPTHead(dim_in=2 * embed_dim, output_dim=4, activation="linear", conf_activation="sigmoid", intermediate_layer_idx=[0, 1, 2, 3]) if cfg.enable_densepose else None
-            human_depth_feature_channels = self.depth_head.projects[self.human_depth_feature_layer_idx].out_channels
-            self.human_depth_token_decoder = HumanMaskDepthTokenDecoder(
-                feature_channels=human_depth_feature_channels,
-                token_dim=embed_dim,
-                token_grid_size=4,
-                crop_size=16,
-                num_heads=8,
+        self.depth_head = DPTHead(dim_in=2 * embed_dim, output_dim=2, activation="exp", conf_activation="expp1")
+        # if self.cfg.stage == "pretrain" or self.mode == "inference":
+        self.point_head = DPTHead(dim_in=2 * embed_dim, output_dim=4, activation="inv_log", conf_activation="expp1")
+        self.densepose_head = DPTHead(dim_in=2 * embed_dim, output_dim=4, activation="linear", conf_activation="sigmoid", intermediate_layer_idx=[0, 1, 2, 3]) if cfg.enable_densepose else None
+        human_depth_feature_channels = self.depth_head.projects[self.human_depth_feature_layer_idx].out_channels
+        # self.human_depth_token_decoder = HumanMaskDepthTokenDecoder(
+        #     feature_channels=human_depth_feature_channels,
+        #     token_dim=embed_dim,
+        #     token_grid_size=4,
+        #     crop_size=16,
+        #     num_heads=8,
+        # )
+        if cfg.enable_vggt_mask_encoder:
+            self.depth_mask_feature_fusers = nn.Conv2d(
+                human_depth_feature_channels + 2 * embed_dim,
+                human_depth_feature_channels,
+                kernel_size=1,
+                stride=1,
+                padding=0,
             )
-            if cfg.enable_vggt_mask_encoder:
-                self.depth_mask_feature_fusers = nn.Conv2d(
-                    human_depth_feature_channels + 2 * embed_dim,
-                    human_depth_feature_channels,
-                    kernel_size=1,
-                    stride=1,
-                    padding=0,
-                )
         # elif self.cfg.stage == "finetune" and self.mode == "training":
         #     self.depth_mask_head = DPTHead(dim_in=2 * embed_dim, output_dim=2, activation="exp", conf_activation="expp1")
         self.enable_vggt_mask_encoder = cfg.enable_vggt_mask_encoder
@@ -675,15 +675,15 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
         pred_extrinsics, pred_intrinsics = pose_encoding_to_extri_intri(pose_enc_list[-1], image_size_hw=image_hw, pose_encoding_type="absT_quaR_FoV", build_intrinsics=True)
 
         depth_projected_features = None
-        if self.cfg.stage == "pretrain" and self.depth_head is not None:
-            depth, depth_conf, depth_projected_features = self.depth_head(
-                aggregated_tokens_list,
-                images=images,
-                patch_start_idx=patch_start_idx,
-                return_projected_features=True,
-            )
-            predictions["depth"] = depth
-            predictions["depth_conf"] = depth_conf
+        # if self.cfg.stage == "pretrain" and self.depth_head is not None:
+        depth, depth_conf, depth_projected_features = self.depth_head(
+            aggregated_tokens_list,
+            images=images,
+            patch_start_idx=patch_start_idx,
+            return_projected_features=True,
+        )
+        predictions["depth"] = depth
+        predictions["depth_conf"] = depth_conf
         
         if self.cfg.stage == "pretrain" and self.point_head is not None:
             pointmaps_variant, pointmaps_variant_conf = self.point_head(
@@ -770,24 +770,24 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
         pred_extrinsics, pred_intrinsics = pose_encoding_to_extri_intri(pose_enc_list[-1], image_size_hw=image_hw, pose_encoding_type="absT_quaR_FoV", build_intrinsics=True)
 
         depth_projected_features = None
-        if self.cfg.stage == "pretrain" and self.depth_head is not None:
-            depth, depth_conf, depth_projected_features = self.depth_head(
-                aggregated_tokens_list,
-                images=images,
-                patch_start_idx=patch_start_idx,
-                return_projected_features=True,
-            )
-            predictions["depth"] = depth
-            predictions["depth_conf"] = depth_conf
+        # if self.cfg.stage == "pretrain" and self.depth_head is not None:
+        depth, depth_conf, depth_projected_features = self.depth_head(
+            aggregated_tokens_list,
+            images=images,
+            patch_start_idx=patch_start_idx,
+            return_projected_features=True,
+        )
+        predictions["depth"] = depth
+        predictions["depth_conf"] = depth_conf
 
-        if self.cfg.stage == "pretrain" and self.point_head is not None:
-            pointmaps_variant, pointmaps_variant_conf = self.point_head(
-                aggregated_tokens_list,
-                images,
-                patch_start_idx,
-            )
-            predictions["pointmaps_variant"] = pointmaps_variant
-            predictions["pointmaps_variant_conf"] = pointmaps_variant_conf
+        # if self.cfg.stage == "pretrain" and self.point_head is not None:
+        pointmaps_variant, pointmaps_variant_conf = self.point_head(
+            aggregated_tokens_list,
+            images,
+            patch_start_idx,
+        )
+        predictions["pointmaps_variant"] = pointmaps_variant
+        predictions["pointmaps_variant_conf"] = pointmaps_variant_conf
 
         human_masks = human_masks.to(images.device).float()
         predictions["human_masks"] = human_masks
@@ -862,7 +862,7 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
                 sparse_prompt_embeddings, 
                 dense_prompt_embeddings, 
                 crossperson=False, 
-                save_attn=True
+                save_attn=False
             )
             smplx_params = smplx_params.reshape(B, S, -1)
             scale = scale.reshape(B, S, -1)

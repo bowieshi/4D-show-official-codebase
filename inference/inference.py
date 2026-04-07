@@ -81,11 +81,11 @@ def paste_to_square(data_dict, target_size):
     for i in range(T):
         img = square_images[i].permute(1, 2, 0).cpu().numpy()
         img = (img * 255).astype(np.uint8)
-        mask = square_masks[0, i].cpu().numpy().astype(np.uint8) * 255
+        mask = square_masks[0, i].cpu().numpy().astype(np.uint8)
         combined = np.concatenate((img[:, :, ::-1], np.stack([mask]*3, axis=-1)), axis=1)
         cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"frame_{i:04d}.png"), combined)
         cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"image_{i:04d}.png"), img[:, :, ::-1])  # Convert RGB to BGR for OpenCV
-        cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"mask_{i:04d}.png"), masks[0, i].cpu().numpy().astype(np.uint8) * 255)
+        cv2.imwrite(os.path.join("inference_results_video/debug_pasted_images", f"mask_{i:04d}.png"), masks[0, i].cpu().numpy().astype(np.uint8))
 
     return data_dict
 
@@ -212,6 +212,42 @@ def smooth_translation_gaussian(translations, gaussian_sigma=14.0, window_size=6
 
     return smoothed_out
 
+def thin_human_masks(masks, kernel_size=5, iterations=1):
+    """
+    Morphologically erode human masks to make regions thinner and reduce
+    accidental background inclusion.
+
+    Args:
+        masks: Tensor [1, T, H, W] (or [B, T, H, W]) with values in {0,1} or {0,255}.
+        kernel_size: Odd erosion kernel size.
+        iterations: Number of erosion iterations.
+
+    Returns:
+        Tensor with same shape as input, values in float {0,1}.
+    """
+    if masks is None:
+        return masks
+    if kernel_size <= 1 or iterations <= 0:
+        return (masks > 0).float()
+
+    if kernel_size % 2 == 0:
+        kernel_size += 1
+
+    # Support masks in [0,1] or [0,255]
+    threshold = 127.5 if masks.max() > 1.5 else 0.5
+    mask_bin = (masks > threshold).float()
+
+    b, t, h, w = mask_bin.shape
+    x = mask_bin.view(b * t, 1, h, w)
+    pad = kernel_size // 2
+
+    # Erosion via max-pooling on inverse mask: erode(x) = 1 - dilate(1 - x)
+    for _ in range(iterations):
+        x = 1.0 - F.max_pool2d(1.0 - x, kernel_size=kernel_size, stride=1, padding=pad)
+
+    x = x.view(b, t, h, w)
+    return x
+
 def post_process_results(results, smoothing_mode=2):
     extrinsics = results['extrinsics'] # [S, 4, 4]
     pred_intrinsics = results['pred_intrinsics'] # [S, 3, 3]
@@ -271,6 +307,8 @@ def post_process_results(results, smoothing_mode=2):
     outputs = {
         "pred_smpl_params_incam": smpl_incam,
         "pred_smpl_params_global": smpl_global,
+        "pred_intrinsics": pred_intrinsics,
+        "human_masks": results['human_masks'],  # [1, S, H, W]
     }
 
     results_new = {
@@ -279,13 +317,24 @@ def post_process_results(results, smoothing_mode=2):
         "K_fullimg": pred_intrinsics,
         "extrinsics": extrinsics,
         "net_outputs": outputs,
-        "human_masks": results['human_masks'],  # [1, S, H, W]
         "point_map": results['point_map'],
     }
 
     return results_new
 
-def inference_sequence(model, batch, target_size=518, device="cuda", chunk_size=30, use_gt_intri=False, fix_cam=False, return_human_world_points=False):
+def inference_sequence(
+    model,
+    batch,
+    target_size=518,
+    device="cuda",
+    chunk_size=30,
+    use_gt_intri=False,
+    fix_cam=False,
+    return_human_world_points=False,
+    mask_erode_kernel=5,
+    mask_erode_iters=1,
+    model_type="vggt"
+):
     # input: 
     # batch: {
     #     "length": (1, ),
@@ -303,10 +352,11 @@ def inference_sequence(model, batch, target_size=518, device="cuda", chunk_size=
     #     "net_outputs": outputs,  # intermediate outputs
     # }
 
-    data_dict = process_images_list(batch["images_path"], batch["bbx"])
+    data_dict = process_images_list(batch["images_path"], batch["bbx"], batch["masks_path"], model_type=model_type)
     data_dict["seq_name"] = "seq_name_placeholder"  # You can replace this with actual sequence name if available
     images = data_dict["images"].to(device)          # [T, 3, 518, 392]
     masks = data_dict["human_masks"].to(device)      # [1, T, 1920, 1440]
+    # masks = thin_human_masks(masks, kernel_size=mask_erode_kernel, iterations=mask_erode_iters)
     if "K_fullimg" in batch and use_gt_intri:
         data_dict["K_fullimg"] = batch["K_fullimg"]
 
@@ -315,10 +365,15 @@ def inference_sequence(model, batch, target_size=518, device="cuda", chunk_size=
     data_dict["human_masks"] = masks_resized  # [1, T, 518, 392]
     paste_to_square(data_dict, target_size=target_size)  # Paste to square and update data_dict
     # Run inference
-    results = run_inference(model, data_dict, device, chunk_size, use_gt_intri=use_gt_intri, fix_cam=fix_cam)
+    if model_type == "vggt":
+        results = run_inference(model, data_dict, device, chunk_size, use_gt_intri=use_gt_intri, fix_cam=fix_cam)
+    elif model_type == "unish":
+        results = run_inference_unish(model, data_dict, device, chunk_size)
     results_processed = post_process_results(results, smoothing_mode=2)
     if return_human_world_points:
-        results_processed["valid_human_points_world_list"] = extract_human_points_from_results(results_processed)
+        valid_points_cam_list, valid_points_world_list = extract_human_points_from_results(results)
+        results_processed["net_outputs"]["valid_human_points_cam_list"] = valid_points_cam_list
+        results_processed["net_outputs"]["valid_human_points_world_list"] = valid_points_world_list
     return results_processed
     
 
@@ -334,7 +389,7 @@ def main():
     parser.add_argument("--body_models_path", type=str, default="/vast/projects/lingjie6/egocentric-video-model/boaoshi/baseline/PromptHMR/data/body_models", help="Path to SMPL body models")
     parser.add_argument("--device", type=str, default="cuda", help="Device to run inference on")
     parser.add_argument("--save_results", action="store_true", default=True, help="Save additional results including smpl_points_for_camera (default: True)")
-    parser.add_argument("--chunk_size", type=int, default=30, help="Number of frames to process in each chunk during inference (default: 30)")
+    parser.add_argument("--chunk_size", type=int, default=150, help="Number of frames to process in each chunk during inference (default: 30)")
     parser.add_argument("--gpu_id", type=int, default=0, help="GPU ID to use for inference (default: 0)")
     parser.add_argument("--camera_mode", type=str, default="fixed", choices=["predicted", "fixed"], help="Camera mode: 'predicted' uses model-predicted camera parameters, ""'fixed' uses a fixed camera angle (default: predicted)")
     parser.add_argument("--human_idx", type=int, default=0, help="Human index to process (default: 0)")
@@ -346,6 +401,8 @@ def main():
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility")
     parser.add_argument("--yolo_ckpt", type=str, default="ckpts/yolo11n.pt", help="Path to YOLO checkpoint")
     parser.add_argument("--sam2_model", type=str, default="facebook/sam2-hiera-large", help="SAM2 model name or path")
+    parser.add_argument("--mask_erode_kernel", type=int, default=5, help="Odd kernel size for human mask erosion (default: 5)")
+    parser.add_argument("--mask_erode_iters", type=int, default=6, help="Number of human mask erosion iterations (default: 1)")
 
     args = parser.parse_args()
 
@@ -381,13 +438,15 @@ def main():
     # Process video
     logger.info(f"Processing video: {args.video_path}")
     data_dict = process_video(
-        args.video_path, args.fps, args.human_idx, args.target_size,
+        args.video_path, args.fps, args.human_idx, downsample_rate=6, target_size=args.target_size,
         bbox_scale=args.bbox_scale, start_idx=args.start_idx, end_idx=args.end_idx, 
         original_fps=args.original_fps,
         yolo_ckpt=args.yolo_ckpt, sam2_model=args.sam2_model
     )
     images = data_dict["images"]          # [T, 3, 518, 392]
-    masks = data_dict["human_masks"]      # [1, T, 1920, 1440]
+    masks = data_dict["human_masks"].float()      # [1, T, 1920, 1440]
+    # masks = thin_human_masks(masks, kernel_size=args.mask_erode_kernel, iterations=args.mask_erode_iters)
+    masks = masks.float() * 255.0
 
     T, _, H_img, W_img = images.shape
     masks_resized = F.interpolate(masks.float(), size=(H_img, W_img), mode="nearest")
