@@ -58,59 +58,11 @@ class SMPLDecoder(nn.Module):
         self.scale_head = MLP(transformer_dim, smpl_head_hidden_dim, 1, smpl_head_depth)
         self.initialize()
 
-    def _prepare_geometry_embeddings(
-        self,
-        geometry_embeddings: torch.Tensor,
-        batch_size: int,
-        device: torch.device,
-    ):
-        if geometry_embeddings is None:
-            return None
-
-        def _normalize_single(feature: torch.Tensor) -> torch.Tensor:
-            if feature.dim() == 5:
-                b, s = feature.shape[:2]
-                feature = feature.reshape(b * s, *feature.shape[2:])
-
-            if feature.dim() != 4:
-                raise ValueError(f"Expected geometry feature with 4D/5D shape, got {tuple(feature.shape)}")
-
-            if feature.shape[1] == self.transformer_dim:
-                normalized = feature
-            elif feature.shape[-1] == self.transformer_dim:
-                normalized = feature.permute(0, 3, 1, 2)
-            else:
-                raise ValueError(
-                    f"Geometry channel dim does not match transformer dim={self.transformer_dim}. "
-                    f"Got shape {tuple(feature.shape)}"
-                )
-
-            if normalized.shape[0] == 1 and batch_size > 1:
-                normalized = normalized.repeat(batch_size, 1, 1, 1)
-
-            if normalized.shape[0] != batch_size:
-                raise ValueError(
-                    f"Geometry batch mismatch: got {normalized.shape[0]}, expected {batch_size}"
-                )
-
-            return normalized.to(device)
-
-        if torch.is_tensor(geometry_embeddings):
-            return _normalize_single(geometry_embeddings)
-
-        if isinstance(geometry_embeddings, (list, tuple)):
-            normalized_list = [_normalize_single(feat) for feat in geometry_embeddings]
-            if len(normalized_list) == 0:
-                return None
-            return normalized_list
-
-        raise TypeError(f"Unsupported geometry embedding type: {type(geometry_embeddings)}")
-
 
     def forward(
         self,
         cam_int: torch.Tensor,
-        geometry_embeddings: torch.Tensor,
+        geometry_embeddings_list: torch.Tensor,
         image_embeddings: torch.Tensor,
         image_pe: torch.Tensor,
         sparse_prompt_embeddings: torch.Tensor,
@@ -146,13 +98,9 @@ class SMPLDecoder(nn.Module):
         if dense_prompt_embeddings is not None:
             src = src + dense_prompt_embeddings
         # src:  torch.Size([50, 1024, 37, 37])
-        geometry_embeddings_list = []
-        geometry_embeddings = geometry_embeddings.reshape(-1, *geometry_embeddings.shape[2:]) if geometry_embeddings is not None else None
-        print("geometry_embeddings: ", geometry_embeddings.shape if geometry_embeddings is not None else None)
-        print("image_embeddings: ", image_embeddings.shape)
-        if geometry_embeddings is not None:
-            for i in range(4):
-                geometry_embeddings_list.append(geometry_embeddings)
+        if geometry_embeddings_list is not None:
+            for i in range(len(geometry_embeddings_list)):
+                geometry_embeddings_list[i] = geometry_embeddings_list[i].permute(0, 3, 1, 2)
         # Run the transformer
         if save_attn:
             hs, src, attn_outputs = self.transformer(

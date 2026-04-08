@@ -90,15 +90,15 @@ class MultitaskLoss(torch.nn.Module):
             total_loss = total_loss + depth_loss
             loss_dict.update(depth_loss_dict)
 
-        if "pointmaps_invariant" in predictions:
-            # Dynamic 3D point reconstruction loss - if dynamic world points are predicted
-            dynamic_point_loss_dict = compute_point_dynamic_loss(predictions, batch, **self.dynamic)
-            dynamic_point_loss = (dynamic_point_loss_dict["loss_conf_point_invariant"] +
-                                    dynamic_point_loss_dict["loss_reg_point_invariant"] +
-                                    dynamic_point_loss_dict["loss_grad_point_invariant"])
-            dynamic_point_loss = dynamic_point_loss * self.dynamic["weight"]
-            total_loss = total_loss + dynamic_point_loss
-            loss_dict.update(dynamic_point_loss_dict)
+        # if "pointmaps_invariant" in predictions:
+        #     # Dynamic 3D point reconstruction loss - if dynamic world points are predicted
+        #     dynamic_point_loss_dict = compute_point_dynamic_loss(predictions, batch, **self.dynamic)
+        #     dynamic_point_loss = (dynamic_point_loss_dict["loss_conf_point_invariant"] +
+        #                             dynamic_point_loss_dict["loss_reg_point_invariant"] +
+        #                             dynamic_point_loss_dict["loss_grad_point_invariant"])
+        #     dynamic_point_loss = dynamic_point_loss * self.dynamic["weight"]
+        #     total_loss = total_loss + dynamic_point_loss
+        #     loss_dict.update(dynamic_point_loss_dict)
 
         # if "densepose_maps_invariant_list" in predictions:
         #     densepose_loss_dict = compute_densepose_loss_invariant(predictions, batch, **self.densepose)

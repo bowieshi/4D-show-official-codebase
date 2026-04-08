@@ -252,6 +252,7 @@ if __name__ == "__main__":
     parser.add_argument("--eval_dataset", type=str, default="3dpw", choices=["3dpw", "emdb1", "emdb2", "rich"], help="Dataset to evaluate on: '3dpw', 'emdb1', 'emdb2', or 'rich'")
     parser.add_argument("--model_cfg_path", type=str, default=None, help="Path to the model config YAML file.")
     parser.add_argument("--model_ckpt_path", type=str, required=True, help="Path to the model checkpoint file.")
+    parser.add_argument("--name", type=str, default=None, help="Root directory to save evaluation progress and results. Defaults to 'eval_results' in the current directory.")
     parser.add_argument("--model_type", type=str, default="vggt", help="Type of the model, e.g., 'vggt'.")
     args = parser.parse_args()
 
@@ -286,7 +287,7 @@ if __name__ == "__main__":
         smpl = {"male": make_smplx("smpl", gender="male"), "female": make_smplx("smpl", gender="female")}
         J_regressor = torch.load("hmr4d/utils/body_model/smpl_3dpw14_J_regressor_sparse.pt").to_dense()
         J_regressor24 = torch.load("hmr4d/utils/body_model/smpl_neutral_J_regressor.pt")
-        loaded_metrics, done_vids = _load_progress("3dpw", model_type, save_root_dir)
+        loaded_metrics, done_vids = _load_progress("3dpw", args.name, save_root_dir)
         _apply_loaded_metrics(metric.metric_aggregator, loaded_metrics)
         if done_vids:
             print(f"Resuming 3dpw evaluation. Already completed: {len(done_vids)} sequences.")
@@ -305,10 +306,10 @@ if __name__ == "__main__":
             batch["B"] = 1
             metric.on_predict_batch_end(None, None, pred["net_outputs"], batch, idx)
             done_vids.add(vid)
-            _save_progress("3dpw", metric.metric_aggregator, model_type, save_root_dir)
-            _save_eval_results("3dpw", metric, model_type, save_root_dir)
+            _save_progress("3dpw", metric.metric_aggregator, args.name, save_root_dir)
+            _save_eval_results("3dpw", metric, args.name, save_root_dir)
 
-        _save_eval_results("3dpw", metric, model_type, save_root_dir)
+        _save_eval_results("3dpw", metric, args.name, save_root_dir)
         metric.on_predict_epoch_end()
 
     elif eval_dataset == "emdb1" or eval_dataset == "emdb2":
@@ -337,10 +338,10 @@ if __name__ == "__main__":
             batch["B"] = 1
             metric.on_predict_batch_end(None, None, pred["net_outputs"], batch, idx)
             done_vids.add(vid)
-            _save_progress(eval_dataset, metric.metric_aggregator)
-            _save_eval_results(eval_dataset, metric)
+            _save_progress(eval_dataset, metric.metric_aggregator, args.name, save_root_dir)
+            _save_eval_results(eval_dataset, metric, args.name, save_root_dir)
 
-        _save_eval_results(eval_dataset, metric)
+        _save_eval_results(eval_dataset, metric, args.name, save_root_dir)
         metric.on_predict_epoch_end()
     
     elif eval_dataset == "rich":
@@ -371,10 +372,10 @@ if __name__ == "__main__":
             batch["B"] = 1
             metric.on_predict_batch_end(None, None, pred["net_outputs"], batch, idx)
             done_vids.add(vid)
-            _save_progress("rich", metric.metric_aggregator)
-            _save_eval_results("rich", metric)
+            _save_progress("rich", metric.metric_aggregator, args.name, save_root_dir)
+            _save_eval_results("rich", metric, args.name, save_root_dir)
 
-        _save_eval_results("rich", metric)
+        _save_eval_results("rich", metric, args.name, save_root_dir)
         metric.on_predict_epoch_end()
 
 
@@ -389,3 +390,16 @@ if __name__ == "__main__":
 #     --eval_dataset 3dpw \
 #     --model_ckpt_path "checkpoints/unish_release.safetensors" \
 #     --model_type "unish"
+
+
+# python evaluation_tools/evaluate.py \
+#     --eval_dataset 3dpw \
+#     --name "exp_42_smplx_decoder_finetune_under_mask_pretrain" \
+#     --model_cfg_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/exp_42_smplx_decoder_finetune_under_mask_pretrain.yaml" \
+#     --model_ckpt_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_42_smplx_decoder_finetune_under_mask_pretrain/ckpts/checkpoint_120.pt" \
+#     --model_type "vggt"
+
+# python inference/inference.py \
+#     --video_path test_imgs/downtown_arguing_00 \
+#     --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_42_smplx_decoder_finetune_under_mask_pretrain/ckpts/checkpoint_120.pt \
+#     --cfg training/config/exp_43_smplx_decoder_finetune_under_mask_pretrain_geometry_token.yaml

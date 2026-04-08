@@ -78,7 +78,7 @@ def quat_to_aa(quaternion: torch.Tensor) -> torch.Tensor:
     axis_angle[:, 2] = z * k
     return axis_angle
 
-def load_model(checkpoint_path=None, cfg=None, model_type="unish", mode="inference"):
+def load_model(checkpoint_path=None, cfg=None, model_type="vggt", mode="inference"):
     """
     Load the trained model.
     Supports loading from local path OR automatic download from Hugging Face.
@@ -1462,10 +1462,27 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30, chunk_overlap=10
             with autocast('cuda'):
                 predictions = vdpm_model.inference(input_dict, use_gt_intri=use_gt_intri)
             pointmaps_variant, pointmaps_variant_conf = predictions["pointmaps_variant"], predictions["pointmaps_variant_conf"]
-            depth, depth_conf = predictions["depth"], predictions["depth_conf"]
             pose_enc = predictions["pose_enc"]
             image_hw = rgbs_chunk.shape[2:]  # (H, W)
             extrinsics, intrinsics = pose_encoding_to_extri_intri(pose_enc, image_size_hw=image_hw, pose_encoding_type="absT_quaR_FoV", build_intrinsics=True)
+    
+            if "depth" not in predictions:
+                # Fallback: derive depth from pointmaps_variant using camera extrinsics.
+                # pointmaps_variant: [B, T, H, W, 3] (world points in current chunk frame)
+                # extrinsics: [B, T, 3, 4] (world-to-camera)
+                rotation_w2c = extrinsics[..., :3]      # [B, T, 3, 3]
+                translation_w2c = extrinsics[..., 3]    # [B, T, 3]
+
+                cam_points = torch.einsum(
+                    "bthwc,btkc->bthwk",
+                    pointmaps_variant.float(),
+                    rotation_w2c.float(),
+                ) + translation_w2c[:, :, None, None, :].float()
+
+                depth = cam_points[..., 2:3]
+                depth_conf = pointmaps_variant_conf
+            else:
+                depth, depth_conf = predictions["depth"], predictions["depth_conf"]
             
             # if "densepose_maps_variant_list" in predictions:
             #     dp_map, dp_map_conf = predictions["densepose_maps_variant_list"], predictions["densepose_maps_conf_variant_list"]

@@ -344,7 +344,7 @@ model:
     enable_smplx: True
     enable_invariant_pointmap: False
     decoder_enable_mask: False
-    # densepose_pretrain_ckpt_path: "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_42_pretrain_densepose_with_mask/ckpts/checkpoint_100.pt"
+    densepose_pretrain_ckpt_path: "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_42_pretrain_densepose_with_mask/ckpts/checkpoint_100.pt"
 
     smplx_cfg:
       BACKBONE: 'dinov2_vitl14'

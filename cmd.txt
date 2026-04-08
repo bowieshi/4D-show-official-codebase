@@ -49,9 +49,9 @@ exp_42_smplx_decoder_finetune_under_mask_pretrain.yaml
 torchrun --nproc_per_node=2 launch.py --config exp_42_smplx_decoder_finetune_under_mask_pretrain.yaml
 
 python inference/inference.py \
-    --video_path test_imgs/downtown \
-    --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_42_smplx_decoder_finetune_under_mask_pretrain/ckpts/checkpoint_110.pt \
-    --cfg training/config/exp_42_smplx_decoder_finetune_under_mask_pretrain_test.yaml
+    --video_path test_imgs/downtown_bar_00 \
+    --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_42_smplx_decoder_finetune_under_mask_pretrain/ckpts/checkpoint_120.pt \
+    --cfg training/config/exp_42_smplx_decoder_finetune_under_mask_pretrain.yaml
 
 7. The mask have too much redundency, I will use geometry token which is more compact
 exp_43_smplx_decoder_finetune_under_mask_pretrain_geometry_token.yaml
@@ -95,7 +95,12 @@ python inference/inference.py \
 12.
 torchrun --nproc_per_node=4 launch.py --config exp_46_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_full_params
 
+13.
+torchrun --nproc_per_node=4 launch.py --config ablation_1_pretrain_vggt_raw_with_bedlam2.yaml
 ablation (where to apply mask)
+
+14. 
+torchrun --nproc_per_node=2 launch.py --config ablation_2_pretrain_vggt_raw_finetune_decoder.yaml
 
 1. 
 2. 
