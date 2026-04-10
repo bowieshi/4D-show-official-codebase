@@ -482,14 +482,6 @@ VGGT(
     )
     (smpl_token): Embedding(2, 1024)
     (scale_token): Embedding(1, 1024)
-    (geometry_token): Embedding(1, 1024)
-    (geometry_token_to_geometry): Attention(
-      (q_proj): Linear(in_features=1024, out_features=512, bias=True)
-      (k_proj): Linear(in_features=1024, out_features=512, bias=True)
-      (v_proj): Linear(in_features=1024, out_features=512, bias=True)
-      (out_proj): Linear(in_features=512, out_features=1024, bias=True)
-    )
-    (geometry_token_norm): LayerNorm((1024,), eps=1e-05, elementwise_affine=True)
     (pose_head): MLP(
       (layers): ModuleList(
         (0): Linear(in_features=1024, out_features=1024, bias=True)

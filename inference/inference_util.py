@@ -432,6 +432,11 @@ def save_human_point_clouds(complete_scene_point_clouds, scene_only_point_clouds
 
         depth_conf = results['depth_conf']  # [S, H, W, 1]
         human_masks = results['human_masks']  # [num_humans, S, H, W]
+        valid_image_mask = results.get('valid_image_mask', None)
+        if valid_image_mask is not None and torch.is_tensor(valid_image_mask):
+            valid_image_mask = valid_image_mask.bool().cpu().numpy()
+        elif valid_image_mask is not None:
+            valid_image_mask = valid_image_mask.astype(bool)
         # [S, 3, 4] or [S, 4, 4] - World-to-camera transformation
         # [S, 3, H, W] - Original RGB images
         rgb_images = results.get('rgb_images', None)
@@ -479,8 +484,18 @@ def save_human_point_clouds(complete_scene_point_clouds, scene_only_point_clouds
 
                 combined_human_mask = human_mask_resized
 
+            frame_valid_mask = np.ones((target_h, target_w), dtype=bool)
+            if valid_image_mask is not None and frame_idx < valid_image_mask.shape[0]:
+                frame_valid_mask = valid_image_mask[frame_idx]
+                if frame_valid_mask.shape != (target_h, target_w):
+                    frame_valid_mask = cv2.resize(
+                        frame_valid_mask.astype(np.uint8),
+                        (target_w, target_h),
+                        interpolation=cv2.INTER_NEAREST,
+                    ).astype(bool)
+
             # Apply confidence threshold and human mask
-            valid_mask = (frame_conf > 0.05) & combined_human_mask.astype(bool)
+            valid_mask = (frame_conf > 0.05) & combined_human_mask.astype(bool) & frame_valid_mask
 
             if np.any(valid_mask):
                 # Get valid human points in world coordinates
@@ -1522,6 +1537,8 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30, chunk_overlap=10
                 valid_mask_4d = valid_mask_3d.unsqueeze(-1)  # [T, H, W, 1]
                 chunk_result['point_map'] = chunk_result['point_map'].float()
                 chunk_result['point_map_conf'] = chunk_result['point_map_conf'].float()
+                chunk_result['depth'] = chunk_result['depth'].float()
+                chunk_result['depth_conf'] = chunk_result['depth_conf'].float()
                 chunk_result['point_map'][~valid_mask_4d.expand_as(chunk_result['point_map'])] = 0.0
                 if chunk_result['point_map_conf'].dim() == 4:
                     conf_mask = valid_mask_4d.expand_as(chunk_result['point_map_conf'])
@@ -1531,6 +1548,23 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30, chunk_overlap=10
                     raise ValueError(
                         f"Unexpected point_map_conf shape: {chunk_result['point_map_conf'].shape}")
                 chunk_result['point_map_conf'][~conf_mask] = 0.0
+
+                if chunk_result['depth'].dim() == 4:
+                    depth_mask = valid_mask_4d.expand_as(chunk_result['depth'])
+                elif chunk_result['depth'].dim() == 3:
+                    depth_mask = valid_mask_3d
+                else:
+                    raise ValueError(f"Unexpected depth shape: {chunk_result['depth'].shape}")
+                chunk_result['depth'][~depth_mask] = 0.0
+
+                if chunk_result['depth_conf'].dim() == 4:
+                    depth_conf_mask = valid_mask_4d.expand_as(chunk_result['depth_conf'])
+                elif chunk_result['depth_conf'].dim() == 3:
+                    depth_conf_mask = valid_mask_3d
+                else:
+                    raise ValueError(
+                        f"Unexpected depth_conf shape: {chunk_result['depth_conf'].shape}")
+                chunk_result['depth_conf'][~depth_conf_mask] = 0.0
 
             overlap_len = max(0, prev_chunk_end - start_idx)
 
@@ -1855,11 +1889,30 @@ def generate_mixed_geometries_in_memory(results, body_models_path="body_models/"
     original_rgb_for_coloring = rgb_images_original
 
     human_masks_data = results['human_masks']
+    valid_image_mask_data = results.get('valid_image_mask', None)
+    if valid_image_mask_data is not None:
+        if torch.is_tensor(valid_image_mask_data):
+            valid_image_mask_data = valid_image_mask_data.bool().cpu()
+        else:
+            valid_image_mask_data = torch.from_numpy(valid_image_mask_data.astype(bool))
 
     for i in range(original_point_map.shape[0]):
         # Create scene point cloud for current frame
         points_3d = original_point_map[i]  # [H, W, 3]
         conf_mask_frame = original_conf_mask[i]  # [H, W]
+
+        if valid_image_mask_data is not None and i < valid_image_mask_data.shape[0]:
+            frame_valid_mask = valid_image_mask_data[i]
+            if frame_valid_mask.shape != conf_mask_frame.shape:
+                frame_valid_mask_np = frame_valid_mask.cpu().numpy().astype(np.uint8)
+                target_h, target_w = conf_mask_frame.shape
+                frame_valid_mask_resized = cv2.resize(
+                    frame_valid_mask_np,
+                    (target_w, target_h),
+                    interpolation=cv2.INTER_NEAREST,
+                ).astype(bool)
+                frame_valid_mask = torch.from_numpy(frame_valid_mask_resized)
+            conf_mask_frame = conf_mask_frame & frame_valid_mask.bool()
 
         # Get valid points (complete scene)
         valid_points = points_3d[conf_mask_frame]  # [N, 3]
@@ -2067,6 +2120,11 @@ def extract_human_points_from_results(results):
     point_map = unproject_depth_map_to_point_map(depth, identity_extrinsics, intrinsics)  # [S, H, W, 3] - Camera coordinates
     depth_conf = results['depth_conf']  # [S, H, W, 1]
     human_masks = results['human_masks']  # [num_humans, S, H, W]
+    valid_image_mask = results.get('valid_image_mask', None)
+    if valid_image_mask is not None and torch.is_tensor(valid_image_mask):
+        valid_image_mask = valid_image_mask.bool().cpu().numpy()
+    elif valid_image_mask is not None:
+        valid_image_mask = valid_image_mask.astype(bool)
     valid_points_cam_list = []
     valid_points_world_list = []
     for frame_idx in range(point_map.shape[0]):
@@ -2089,8 +2147,17 @@ def extract_human_points_from_results(results):
         human_idx = 0
         if frame_idx < human_masks.shape[1]:
             combined_human_mask = human_masks[human_idx, frame_idx].cpu().numpy()
+        frame_valid_mask = np.ones((target_h, target_w), dtype=bool)
+        if valid_image_mask is not None and frame_idx < valid_image_mask.shape[0]:
+            frame_valid_mask = valid_image_mask[frame_idx]
+            if frame_valid_mask.shape != (target_h, target_w):
+                frame_valid_mask = cv2.resize(
+                    frame_valid_mask.astype(np.uint8),
+                    (target_w, target_h),
+                    interpolation=cv2.INTER_NEAREST,
+                ).astype(bool)
         # Apply confidence threshold and human mask
-        valid_mask = (frame_conf > 0.05) & combined_human_mask.astype(bool)
+        valid_mask = (frame_conf > 0.05) & combined_human_mask.astype(bool) & frame_valid_mask
         valid_points_world = frame_points_world[valid_mask]
         valid_points_world_list.append(valid_points_world)
         valid_points_cam_list.append(frame_points[valid_mask])

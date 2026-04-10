@@ -98,9 +98,9 @@ class SMPLDecoder(nn.Module):
         if dense_prompt_embeddings is not None:
             src = src + dense_prompt_embeddings
         # src:  torch.Size([50, 1024, 37, 37])
-        if geometry_embeddings_list is not None:
-            for i in range(len(geometry_embeddings_list)):
-                geometry_embeddings_list[i] = geometry_embeddings_list[i].permute(0, 3, 1, 2)
+
+        print("geometry_embeddings_list: ", geometry_embeddings_list[0].shape)
+        print("src: ", src.shape)
         # Run the transformer
         if save_attn:
             hs, src, attn_outputs = self.transformer(

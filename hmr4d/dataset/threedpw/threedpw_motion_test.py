@@ -53,10 +53,11 @@ VID_HARD = []
 
 
 class ThreedpwSmplFullSeqDataset(data.Dataset):
-    def __init__(self, flip_test=False, skip_invalid=False):
+    def __init__(self, flip_test=False, skip_invalid=False, downsample_rate=1):
         super().__init__()
         self.dataset_name = "3DPW"
         self.skip_invalid = skip_invalid
+        self.downsample_rate = downsample_rate
         Log.info(f"[{self.dataset_name}] Full sequence")
 
         # Load evaluation protocol from WHAM labels
@@ -180,6 +181,21 @@ class ThreedpwSmplFullSeqDataset(data.Dataset):
             # data["f_imgseq"] = data["f_imgseq"][mask].clone()
             data["images_path"] = [data["images_path"][i] for i in range(len(mask)) if mask[i]]
             data["flip_test"] = {k: v[mask].clone() for k, v in data["flip_test"].items()}
+
+        # Apply downsampling if downsample_rate > 1
+        if self.downsample_rate > 1:
+            indices = torch.arange(0, len(data["images_path"]), self.downsample_rate)
+            data["length"] = len(indices)
+            data["smpl_params"] = {k: v[indices].clone() for k, v in data["smpl_params"].items()}
+            data["T_w2c"] = data["T_w2c"][indices].clone()
+            data["mask"] = data["mask"][indices].clone()
+            data["K_fullimg"] = data["K_fullimg"][indices].clone()
+            data["bbx_xys"] = data["bbx_xys"][indices].clone()
+            data["kp2d"] = data["kp2d"][indices].clone()
+            data["cam_angvel"] = data["cam_angvel"][indices].clone()
+            data["images_path"] = [data["images_path"][i] for i in indices]
+            if "flip_test" in data and data["flip_test"] is not None:
+                data["flip_test"] = {k: v[indices].clone() for k, v in data["flip_test"].items()}
 
         return data
 

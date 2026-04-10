@@ -342,7 +342,7 @@ model:
     decoder_depth: 4
     stage: "pretrain"
     enable_densepose: True
-    enable_vggt_mask_encoder: False
+    enable_vggt_mask_encoder: True
     direct_patch_mask: False
     enable_smplx: False
     enable_invariant_pointmap: False

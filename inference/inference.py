@@ -438,7 +438,7 @@ def main():
     # Process video
     logger.info(f"Processing video: {args.video_path}")
     data_dict = process_video(
-        args.video_path, args.fps, args.human_idx, downsample_rate=6, target_size=args.target_size,
+        args.video_path, args.fps, args.human_idx, downsample_rate=1, target_size=args.target_size,
         bbox_scale=args.bbox_scale, start_idx=args.start_idx, end_idx=args.end_idx, 
         original_fps=args.original_fps,
         yolo_ckpt=args.yolo_ckpt, sam2_model=args.sam2_model

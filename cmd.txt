@@ -102,5 +102,9 @@ ablation (where to apply mask)
 14. 
 torchrun --nproc_per_node=2 launch.py --config ablation_2_pretrain_vggt_raw_finetune_decoder.yaml
 
+torchrun --nproc_per_node=2 launch.py --config ablation_2_pretrain_vggt_densepose_finetune_decoder.yaml
+
+torchrun --nproc_per_node=2 --master_port=29501 launch.py --config ablation_2_vggt_raw_finetune_decoder.yaml
+
 1. 
 2. 
