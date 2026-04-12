@@ -246,7 +246,7 @@ class SMPLDecoder(nn.Module):
         init_betas = torch.zeros([1,10])
         init_pose = torch.cat([torch.tensor([[1.,0,0,0,-1,0]]),
                                torch.tensor([[1.,0,0,0,1,0]]).tile(21)], dim=1)
-        init_scale = torch.tensor([[1.0]])
+        init_scale = torch.tensor([[0.0]])
 
         self.register_buffer('init_pose', init_pose)
         self.register_buffer('init_betas', init_betas)

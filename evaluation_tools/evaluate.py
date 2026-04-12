@@ -406,7 +406,7 @@ if __name__ == "__main__":
 #     --name "ablation_2_pretrain_vggt_densepose_finetune_decoder" \
 #     --model_cfg_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/ablation_2_pretrain_vggt_densepose_finetune_decoder.yaml" \
 #     --model_ckpt_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/ablation_2_pretrain_vggt_densepose_finetune_decoder/ckpts/checkpoint_70.pt" \
-#     --model_type "vggt"
+#     --model_type "vggt" \
 #     --downsample_rate 6
 
 
@@ -418,10 +418,35 @@ if __name__ == "__main__":
 #     --model_type "vggt" \
 #     --downsample_rate 6
 
+# python evaluation_tools/evaluate.py \
+#     --eval_dataset 3dpw \
+#     --name "ablation_2_pretrain_vggt_densepose_layer17_finetune_decoder" \
+#     --model_cfg_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/ablation_2_pretrain_vggt_densepose_layer17_finetune_decoder.yaml" \
+#     --model_ckpt_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/ablation_2_pretrain_vggt_densepose_layer17_finetune_decoder/ckpts/checkpoint_70.pt" \
+#     --model_type "vggt" \
+#     --downsample_rate 6
+
+# python evaluation_tools/evaluate.py \
+#     --eval_dataset 3dpw \
+#     --name "ablation_2_pretrain_vggt_raw_reverse_finetune_decoder" \
+#     --model_cfg_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/ablation_2_pretrain_vggt_raw_reverse_finetune_decoder.yaml" \
+#     --model_ckpt_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/ablation_2_pretrain_vggt_raw_reverse_finetune_decoder/ckpts/checkpoint_65.pt" \
+#     --model_type "vggt" \
+#     --downsample_rate 6
+
+# python evaluation_tools/evaluate.py \
+#     --eval_dataset 3dpw \
+#     --name "ablation_2_pretrain_vggt_raw_layer23_finetune_decoder" \
+#     --model_cfg_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/ablation_2_pretrain_vggt_raw_layer23_finetune_decoder.yaml" \
+#     --model_ckpt_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/ablation_2_pretrain_vggt_raw_layer23_finetune_decoder/ckpts/checkpoint_60.pt" \
+#     --model_type "vggt" \
+#     --downsample_rate 6
+
+
 # python inference/inference.py \
 #     --video_path test_imgs/downtown_crossStreets_00 \
-#     --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/ablation_2_pretrain_vggt_raw_finetune_decoder/ckpts/checkpoint_55.pt \
-#     --cfg training/config/ablation_2_pretrain_vggt_raw_finetune_decoder.yaml
+#     --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/ablation_2_pretrain_vggt_densepose_layer17_finetune_decoder/ckpts/checkpoint_55.pt \
+#     --cfg training/config/ablation_2_pretrain_vggt_densepose_layer17_finetune_decoder.yaml
 
 # python inference/inference.py \
 #     --video_path test_imgs/downtown_crossStreets_00 \

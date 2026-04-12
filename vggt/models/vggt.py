@@ -706,11 +706,16 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
                 empty_slice = torch.zeros_like(aggregated_tokens_list[layer_idx][:, :, :patch_start_idx])
                 expanded_mask_embedding = torch.concatenate([empty_slice, mask_embedding], dim=2)
                 aggregated_tokens_list[layer_idx] = aggregated_tokens_list[layer_idx] + expanded_mask_embedding
-                geometry_embedding_list.append(self.geometry_injector(aggregated_tokens_list[layer_idx][:, :, patch_start_idx:]).reshape(-1, self.embed_dim, patch_h, patch_w))
+            for i in range(4):
+                if self.cfg.enable_smplx:
+                    geometry_embedding_list.append(self.geometry_injector(aggregated_tokens_list[23][:, :, patch_start_idx:]).reshape(-1, self.embed_dim, patch_h, patch_w))
         else:
             geometry_embedding_list = []
-            for layer_idx in self.intermediate_layer_idx:
-                geometry_embedding_list.append(self.geometry_injector(aggregated_tokens_list[layer_idx][:, :, patch_start_idx:]).reshape(-1, self.embed_dim, patch_h, patch_w))
+            # for layer_idx in self.intermediate_layer_idx[::-1]:
+            #     if self.cfg.enable_smplx:
+            #         geometry_embedding_list.append(self.geometry_injector(aggregated_tokens_list[layer_idx][:, :, patch_start_idx:]).reshape(-1, self.embed_dim, patch_h, patch_w))
+            for i in range(4):
+                geometry_embedding_list.append(self.geometry_injector(aggregated_tokens_list[23][:, :, patch_start_idx:]).reshape(-1, self.embed_dim, patch_h, patch_w))
 
         
         # if self.cfg.stage == "pretrain" and self.depth_head is not None:
@@ -729,6 +734,10 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
         )
         predictions["pointmaps_variant"] = pointmaps_variant
         predictions["pointmaps_variant_conf"] = pointmaps_variant_conf
+
+        # for layer_idx in self.intermediate_layer_idx:
+        #     if layer_idx != 17:
+        #         aggregated_tokens_list[layer_idx] = 0.0 * aggregated_tokens_list[layer_idx]
 
         if self.cfg.enable_densepose and self.densepose_head is not None:
             dp_map, dp_map_conf = self.densepose_head(aggregated_tokens_list, images, patch_start_idx)
@@ -803,16 +812,23 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             mask_encoder_input = F.interpolate(human_masks.view(B * S, 1, H, W), size=(patch_h * 4, patch_w * 4), mode="nearest")
             mask_embedding = self.mask_encoder(mask_encoder_input)
             mask_embedding = mask_embedding.permute(0, 2, 3, 1).reshape(B, S, patch_h * patch_w, -1)
+
             geometry_embedding_list = []
             for layer_idx in self.intermediate_layer_idx:
                 empty_slice = torch.zeros_like(aggregated_tokens_list[layer_idx][:, :, :patch_start_idx])
                 expanded_mask_embedding = torch.concatenate([empty_slice, mask_embedding], dim=2)
                 aggregated_tokens_list[layer_idx] = aggregated_tokens_list[layer_idx] + expanded_mask_embedding
-                geometry_embedding_list.append(self.geometry_injector(aggregated_tokens_list[layer_idx][:, :, patch_start_idx:]).reshape(-1, self.embed_dim, patch_h, patch_w))
+                if self.cfg.enable_smplx:
+                    geometry_embedding_list.append(self.geometry_injector(aggregated_tokens_list[17][:, :, patch_start_idx:]).reshape(-1, self.embed_dim, patch_h, patch_w))
         else:
-            geometry_embedding_list = []
-            for layer_idx in self.intermediate_layer_idx:
-                geometry_embedding_list.append(self.geometry_injector(aggregated_tokens_list[layer_idx][:, :, patch_start_idx:]).reshape(-1, self.embed_dim, patch_h, patch_w))
+            geometry_embedding_list = []        
+            # for layer_idx in self.intermediate_layer_idx:
+            for layer_idx in self.intermediate_layer_idx[::-1]:
+                if self.cfg.enable_smplx:
+                    geometry_embedding_list.append(self.geometry_injector(aggregated_tokens_list[layer_idx][:, :, patch_start_idx:]).reshape(-1, self.embed_dim, patch_h, patch_w))
+            # for i in range(4):
+            #     geometry_embedding_list.append(self.geometry_injector(aggregated_tokens_list[23][:, :, patch_start_idx:]).reshape(-1, self.embed_dim, patch_h, patch_w))
+        
         
         # if self.cfg.stage == "pretrain" and self.depth_head is not None:
         depth, depth_conf = self.depth_head(

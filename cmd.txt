@@ -99,12 +99,20 @@ torchrun --nproc_per_node=4 launch.py --config exp_46_finetune_smpl_decoder_afte
 torchrun --nproc_per_node=4 launch.py --config ablation_1_pretrain_vggt_raw_with_bedlam2.yaml
 ablation (where to apply mask)
 
+torchrun --nproc_per_node=4 launch.py --config ablation_1_pretrain_vggt_densepose_layer17_with_bedlam2
+
 14. 
 torchrun --nproc_per_node=2 launch.py --config ablation_2_pretrain_vggt_raw_finetune_decoder.yaml
 
 torchrun --nproc_per_node=2 launch.py --config ablation_2_pretrain_vggt_densepose_finetune_decoder.yaml
 
 torchrun --nproc_per_node=2 --master_port=29501 launch.py --config ablation_2_vggt_raw_finetune_decoder.yaml
+
+torchrun --nproc_per_node=2 launch.py --config ablation_2_pretrain_vggt_raw_layer17_finetune_decoder.yaml
+torchrun --nproc_per_node=2 launch.py --config ablation_2_pretrain_vggt_densepose_layer17_finetune_decoder.yaml
+torchrun --nproc_per_node=2 launch.py --config ablation_2_pretrain_vggt_raw_layer23_finetune_decoder.yaml
+torchrun --nproc_per_node=2 launch.py --config ablation_2_pretrain_vggt_raw_reverse_finetune_decoder.yaml
+
 
 1. 
 2. 
