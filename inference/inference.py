@@ -1,5 +1,6 @@
 import argparse
 import os
+# from eval.dust3r.inference import inference
 import torch
 import numpy as np
 import random
@@ -42,20 +43,34 @@ def setup_logging(output_dir):
     
     return logger
 
-def paste_to_square(data_dict, target_size):
+def paste_to_square(data_dict, target_size, edge_margin=4):
     images = data_dict["images"]          # [T, 3, 518, 392]
     masks = data_dict["human_masks"]      # [1, T, 518, 392]
     T, C, H, W = images.shape
     # Create new square images and masks
-    square_images = torch.ones((T, C, target_size, target_size), dtype=images.dtype)
-    square_masks = torch.zeros((1, T, target_size, target_size), dtype=masks.dtype)
-    valid_image_mask = torch.zeros((T, target_size, target_size), dtype=torch.bool)
+    square_images = torch.ones(
+        (T, C, target_size, target_size), dtype=images.dtype, device=images.device
+    )
+    square_masks = torch.zeros(
+        (1, T, target_size, target_size), dtype=masks.dtype, device=masks.device
+    )
+    valid_image_mask = torch.zeros(
+        (T, target_size, target_size), dtype=torch.bool, device=images.device
+    )
     # Paste original images and masks into the center of the square canvas
     x_offset = (target_size - W) // 2
     y_offset = (target_size - H) // 2
     square_images[:, :, y_offset:y_offset+H, x_offset:x_offset+W] = images
     square_masks[:, :, y_offset:y_offset+H, x_offset:x_offset+W] = masks
-    valid_image_mask[:, y_offset:y_offset+H, x_offset:x_offset+W] = True
+    # Remove the padded area and an extra border around the original image to
+    # avoid edge artifacts / smoothing spillover.
+    margin = max(0, int(edge_margin))
+    inner_x1 = x_offset + min(margin, W // 2)
+    inner_y1 = y_offset + min(margin, H // 2)
+    inner_x2 = x_offset + W - min(margin, W // 2)
+    inner_y2 = y_offset + H - min(margin, H // 2)
+    if inner_x2 > inner_x1 and inner_y2 > inner_y1:
+        valid_image_mask[:, inner_y1:inner_y2, inner_x1:inner_x2] = True
     # Update data_dict with new square images and masks
     data_dict["images"] = square_images
     data_dict["human_masks"] = square_masks
@@ -381,7 +396,7 @@ def main():
     parser = argparse.ArgumentParser(description="Video Inference Script")
     parser.add_argument("--video_path", type=str, required=True, help="Path to the input video file or directory containing images")
     parser.add_argument("--fps", type=float, default=6.0, help="Target FPS for frame extraction (default: 30.0)")
-    parser.add_argument("--original_fps", type=float, default=6.0, help="Original FPS of the image sequence (default: 30.0, used only for directory input)")
+    parser.add_argument("--original_fps", type=float, default=30.0, help="Original FPS of the image sequence (default: 30.0, used only for directory input)")
     parser.add_argument("--target_size", type=int, default=518, help="Target size for frame processing (default: 518)")
     parser.add_argument("--checkpoint", type=str, default="checkpoints/unish_release.safetensors", help="Path to the model checkpoint")
     parser.add_argument("--cfg", type=str, default="training/config/default.yaml", help="Path to the model configure")
@@ -389,14 +404,15 @@ def main():
     parser.add_argument("--body_models_path", type=str, default="/vast/projects/lingjie6/egocentric-video-model/boaoshi/baseline/PromptHMR/data/body_models", help="Path to SMPL body models")
     parser.add_argument("--device", type=str, default="cuda", help="Device to run inference on")
     parser.add_argument("--save_results", action="store_true", default=True, help="Save additional results including smpl_points_for_camera (default: True)")
-    parser.add_argument("--chunk_size", type=int, default=150, help="Number of frames to process in each chunk during inference (default: 30)")
+    parser.add_argument("--chunk_size", type=int, default=40, help="Number of frames to process in each chunk during inference (default: 30)")
     parser.add_argument("--gpu_id", type=int, default=0, help="GPU ID to use for inference (default: 0)")
     parser.add_argument("--camera_mode", type=str, default="fixed", choices=["predicted", "fixed"], help="Camera mode: 'predicted' uses model-predicted camera parameters, ""'fixed' uses a fixed camera angle (default: predicted)")
     parser.add_argument("--human_idx", type=int, default=0, help="Human index to process (default: 0)")
     parser.add_argument("--start_idx", type=int, default=None, help="Start frame index for processing (default: None, process from beginning)")
     parser.add_argument("--end_idx", type=int, default=None, help="End frame index for processing (default: None, process to end)")
     parser.add_argument("--bbox_scale", type=float, default=1.0, help="Scale factor for bounding box size (default: 1.0)")
-    parser.add_argument("--conf_thres", type=float, default=0.1, help="Confidence threshold for point cloud generation (default: 0.1)")
+    parser.add_argument("--conf_thres", type=float, default=1.0, help="Confidence threshold for point cloud generation (default: 0.1)")
+    parser.add_argument("--model_type", type=str, default="vggt", help="Type of the model to use (default: unish)")
     # New arguments
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility")
     parser.add_argument("--yolo_ckpt", type=str, default="ckpts/yolo11n.pt", help="Path to YOLO checkpoint")
@@ -430,10 +446,15 @@ def main():
 
     # Load model
     logger.info("Loading model...")
-    cfg = OmegaConf.load(args.cfg)
-    model = load_model(args.checkpoint, cfg.model.cfg)
-    model = model.to(device)
-    model.eval()
+    if args.model_type == "vggt":
+        cfg = OmegaConf.load(args.cfg)
+        model = load_model(args.checkpoint, cfg.model.cfg)
+        model = model.to(device)
+        model.eval()
+    else:
+        model = load_model(args.checkpoint, None, model_type=args.model_type)
+        model = model.to(device)
+        model.eval()
 
     # Process video
     logger.info(f"Processing video: {args.video_path}")
@@ -540,3 +561,13 @@ if __name__ == "__main__":
 #     --downsample_factor 1 --reset_interval 100
 # /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_23_not_load_smpl_decoder/rgb_images/rgb_epoch14_step1700_view3.png
 # python scripts/demo_phmr.py --image /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_23_not_load_smpl_decoder/rgb_images/rgb_epoch14_step1700_view3.png
+
+# python evaluation_tools/evaluate.py \
+#     --eval_dataset 3dpw \
+#     --model_ckpt_path "checkpoints/unish_release.safetensors" \
+#     --model_type "unish"
+
+# python inference/inference.py \
+#     --video_path test_imgs/test_imgs_6fps/seq_000000 \
+#     --checkpoint checkpoints/unish_release.safetensors \
+#     --model_type "unish"

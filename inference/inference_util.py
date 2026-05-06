@@ -1475,7 +1475,7 @@ def run_inference(vdpm_model, data_dict, device, chunk_size=30, chunk_overlap=10
         vdpm_model.eval()
         with torch.no_grad():
             with autocast('cuda'):
-                predictions = vdpm_model.inference(input_dict, use_gt_intri=use_gt_intri)
+                predictions = vdpm_model.inference(input_dict)
             pointmaps_variant, pointmaps_variant_conf = predictions["pointmaps_variant"], predictions["pointmaps_variant_conf"]
             pose_enc = predictions["pose_enc"]
             image_hw = rgbs_chunk.shape[2:]  # (H, W)
@@ -2183,7 +2183,6 @@ def extract_human_points_from_results(results):
                 # human_pcd = o3d.geometry.PointCloud()
                 # human_pcd.points = o3d.utility.Vector3dVector(human_points_world)
                 # human_pcd.colors = o3d.utility.Vector3dVector(human_colors)
-
 def run_visualization(scene_point_clouds, smpl_meshes, smpl_points_for_camera, output_dir, seq_name, fps=6, rgb_images=None, human_boxes=None, chunk_size=30, results=None,  use_predicted_camera=True, scene_only_point_clouds=None, conf_thres=0.1):
     """
     Visualize current frame scene point clouds + human points without accumulation.
@@ -2203,7 +2202,8 @@ def run_visualization(scene_point_clouds, smpl_meshes, smpl_points_for_camera, o
 
     # Configuration
     FIXED_ANGLE = 270
-    CAMERA_DISTANCE_MULTIPLIER = 2.0
+    # CAMERA_DISTANCE_MULTIPLIER = 2.0
+    CAMERA_DISTANCE_MULTIPLIER = 1.0
     CAMERA_HEIGHT_OFFSET_MULTIPLIER = 0.3
     RENDER_WIDTH = 960
     RENDER_HEIGHT = 540
@@ -2214,24 +2214,35 @@ def run_visualization(scene_point_clouds, smpl_meshes, smpl_points_for_camera, o
     viz_folder = os.path.join(output_dir, seq_name, "visualization")
 
     # Type 1: Scene point clouds + human point clouds (renamed from complete)
-    scene_human_frames_folder = os.path.join(viz_folder, "scene_human_frames")
+    scene_human_frames_folder = os.path.join(
+        viz_folder, "scene_human_frames")
     scene_human_gifs_folder = os.path.join(viz_folder, "scene_human_gifs")
-    scene_human_video_path = os.path.join(viz_folder, "scene_human_video.mp4")
-    scene_human_gif_path = os.path.join(scene_human_gifs_folder, "scene_human_animation.gif")
-    scene_human_gif_mp4_path = os.path.join(scene_human_gifs_folder, "scene_human_animation.mp4")
+    scene_human_video_path = os.path.join(
+        viz_folder, "scene_human_video.mp4")
+    scene_human_gif_path = os.path.join(
+        scene_human_gifs_folder, "scene_human_animation.gif")
+    scene_human_gif_mp4_path = os.path.join(
+        scene_human_gifs_folder, "scene_human_animation.mp4")
 
     # Type 2: Scene point clouds + SMPL meshes (renamed from scene_only)
-    scene_smpl_frames_folder = os.path.join(viz_folder, "scene_smpl_frames")
-    scene_smpl_gifs_folder = os.path.join(viz_folder, "scene_smpl_gifs")
-    scene_smpl_video_path = os.path.join(viz_folder, "scene_smpl_video.mp4")
-    scene_smpl_gif_path = os.path.join(scene_smpl_gifs_folder, "scene_smpl_animation.gif")
-    scene_smpl_gif_mp4_path = os.path.join(scene_smpl_gifs_folder, "scene_smpl_animation.mp4")
+    scene_smpl_frames_folder = os.path.join(
+        viz_folder, "scene_smpl_frames")
+    scene_smpl_gifs_folder = os.path.join(
+        viz_folder, "scene_smpl_gifs")
+    scene_smpl_video_path = os.path.join(
+        viz_folder, "scene_smpl_video.mp4")
+    scene_smpl_gif_path = os.path.join(
+        scene_smpl_gifs_folder, "scene_smpl_animation.gif")
+    scene_smpl_gif_mp4_path = os.path.join(
+        scene_smpl_gifs_folder, "scene_smpl_animation.mp4")
 
     # Common folders
     bbox_frames_folder = os.path.join(viz_folder, "bbox_frames")
     input_frames_folder = os.path.join(viz_folder, "input_frames")
-    input_gif_path = os.path.join(viz_folder, "input_frames_animation.gif")
-    input_gif_mp4_path = os.path.join(viz_folder, "input_frames_animation.mp4")
+    input_gif_path = os.path.join(
+        viz_folder, "input_frames_animation.gif")
+    input_gif_mp4_path = os.path.join(
+        viz_folder, "input_frames_animation.mp4")
 
     # Create all directories
     os.makedirs(scene_human_frames_folder, exist_ok=True)
@@ -2294,7 +2305,8 @@ def run_visualization(scene_point_clouds, smpl_meshes, smpl_points_for_camera, o
             center = np.mean(all_smpl_points, axis=0)
             # Ensure center is a 3D vector
             if center.shape[0] != 3:
-                print(f"Warning: Invalid center shape {center.shape}, using default [0, 0, 0]")
+                print(
+                    f"Warning: Invalid center shape {center.shape}, using default [0, 0, 0]")
                 fixed_target = np.array([0.0, 0.0, 0.0], dtype=np.float32)
             else:
                 fixed_target = center.astype(np.float32)
@@ -2309,9 +2321,11 @@ def run_visualization(scene_point_clouds, smpl_meshes, smpl_points_for_camera, o
                 angle_rad = np.radians(FIXED_ANGLE)
                 camera_x = center[0] + camera_distance * np.cos(angle_rad)
                 camera_z = center[2] + camera_distance * np.sin(angle_rad)
-                camera_y = center[1] + bbox_size * CAMERA_HEIGHT_OFFSET_MULTIPLIER
+                camera_y = center[1] + bbox_size * \
+                    CAMERA_HEIGHT_OFFSET_MULTIPLIER
 
-                fixed_camera_pos = np.array([camera_x, camera_y, camera_z], dtype=np.float32)
+                fixed_camera_pos = np.array(
+                    [camera_x, camera_y, camera_z], dtype=np.float32)
         else:
             fixed_target = np.array([0.0, 0.0, 0.0], dtype=np.float32)
             if not use_predicted_camera:
@@ -2337,7 +2351,8 @@ def run_visualization(scene_point_clouds, smpl_meshes, smpl_points_for_camera, o
     mesh_mat.base_roughness = 0.8
 
     # Setup camera projection - will be updated per frame if using predicted camera
-    default_fov = 60
+    # default_fov = 60
+    default_fov = 45
     render.scene.camera.set_projection(default_fov, RENDER_WIDTH/RENDER_HEIGHT, 0.1, 100.0,
                                        o3d.visualization.rendering.Camera.FovType.Vertical)
 
@@ -2398,15 +2413,18 @@ def run_visualization(scene_point_clouds, smpl_meshes, smpl_points_for_camera, o
                 # Clamp FOV to reasonable range
                 fov_y_deg = np.clip(fov_y_deg, 10, 120)
 
-                render.scene.camera.set_projection(fov_y_deg, RENDER_WIDTH/RENDER_HEIGHT, 0.1, 100.0, o3d.visualization.rendering.Camera.FovType.Vertical)
+                render.scene.camera.set_projection(fov_y_deg, RENDER_WIDTH/RENDER_HEIGHT, 0.1, 100.0,
+                                                   o3d.visualization.rendering.Camera.FovType.Vertical)
 
         else:
             # Use fixed camera
             up_vector = np.array([0.0, 1.0, 0.0], dtype=np.float32)
-            render.scene.camera.look_at(fixed_target, fixed_camera_pos, up_vector)
+            render.scene.camera.look_at(
+                fixed_target, fixed_camera_pos, up_vector)
 
             # Reset to default FOV for fixed camera
-            render.scene.camera.set_projection(default_fov, RENDER_WIDTH/RENDER_HEIGHT, 0.1, 100.0, o3d.visualization.rendering.Camera.FovType.Vertical)
+            render.scene.camera.set_projection(default_fov, RENDER_WIDTH/RENDER_HEIGHT, 0.1, 100.0,
+                                               o3d.visualization.rendering.Camera.FovType.Vertical)
 
         # === Type 1: Complete point clouds (scene + human points from mask) ===
         render.scene.clear_geometry()
@@ -2422,21 +2440,35 @@ def run_visualization(scene_point_clouds, smpl_meshes, smpl_points_for_camera, o
         # Add human point clouds (extracted from complete point cloud using masks)
         if results and 'human_masks' in results and 'point_map' in results and 'rgb_images' in results:
             human_masks_data = results['human_masks']  # [num_humans, S, H, W]
+            point_map = results['point_map']  # [S, H, W, 3]
             rgb_images = results['rgb_images']  # [S, 3, H, W]
             depth_conf = results['depth_conf']  # [S, H, W, 1]
             extrinsics = results['extrinsics']  # [S, 3, 4] or [S, 4, 4]
-
-            depth = results['depth']  # [S, H, W] - depth map
-            intrinsics = results['pred_intrinsics']  # [S, 3, 3]
-            identity_extrinsics = torch.eye(4).unsqueeze(0).expand(extrinsics.shape[0], -1, -1)[:, :3]  # [S, 4, 4]
-            point_map = unproject_depth_map_to_point_map(depth, identity_extrinsics, intrinsics)  # [S, H, W, 3] - Camera coordinates
-            point_map = torch.from_numpy(point_map).float()
+            valid_image_mask_data = results.get('valid_image_mask', None)
+            if valid_image_mask_data is not None:
+                if torch.is_tensor(valid_image_mask_data):
+                    valid_image_mask_data = valid_image_mask_data.bool().cpu()
+                else:
+                    valid_image_mask_data = torch.from_numpy(np.asarray(valid_image_mask_data).astype(bool))
 
             if i < point_map.shape[0] and i < human_masks_data.shape[1]:
                 # Get current frame data
                 points_3d = point_map[i]  # [H, W, 3] - in camera coordinates
                 conf_map = depth_conf[i].squeeze(-1)  # [H, W]
                 conf_mask_frame = conf_map > conf_thres
+
+                if valid_image_mask_data is not None and i < valid_image_mask_data.shape[0]:
+                    frame_valid_mask = valid_image_mask_data[i]
+                    if frame_valid_mask.shape != conf_mask_frame.shape:
+                        frame_valid_mask_np = frame_valid_mask.cpu().numpy().astype(np.uint8)
+                        target_h, target_w = conf_mask_frame.shape
+                        frame_valid_mask_resized = cv2.resize(
+                            frame_valid_mask_np,
+                            (target_w, target_h),
+                            interpolation=cv2.INTER_NEAREST,
+                        ).astype(bool)
+                        frame_valid_mask = torch.from_numpy(frame_valid_mask_resized)
+                    conf_mask_frame = conf_mask_frame & frame_valid_mask.bool()
 
                 # Get camera-to-world transformation for this frame
                 extr = extrinsics[i].numpy()  # [3, 4] or [4, 4]
@@ -2464,7 +2496,7 @@ def run_visualization(scene_point_clouds, smpl_meshes, smpl_points_for_camera, o
                             human_mask_resized.astype(bool))
 
                     # Create human mask (valid points AND human regions)
-                    human_point_mask = conf_mask_frame & human_mask.bool().cpu()
+                    human_point_mask = conf_mask_frame.bool() & human_mask.cpu().bool()
                     # [N_human, 3] - camera coordinates
                     human_points_cam = points_3d[human_point_mask]
 

@@ -30,6 +30,11 @@ class SMPLDecoder(nn.Module):
         smpl_head_depth: int = 3,
         smpl_head_hidden_dim: int = 256,
         inverse_depth: bool=False,
+        temporal_layers: int = 2,
+        temporal_num_heads: int = 8,
+        temporal_mlp_ratio: float = 4.0,
+        temporal_dropout: float = 0.0,
+        enable_temporal_tokens: bool = True,
     ) -> None:
         """
         Predicts SMPL given an image and prompt embeddings, using a
@@ -56,18 +61,152 @@ class SMPLDecoder(nn.Module):
         self.transl_head = MLP(transformer_dim, smpl_head_hidden_dim, 2, smpl_head_depth)
         self.depth_head = MLP(transformer_dim, smpl_head_hidden_dim, 1, smpl_head_depth)
         self.scale_head = MLP(transformer_dim, smpl_head_hidden_dim, 1, smpl_head_depth)
+
+        self.enable_temporal_tokens = enable_temporal_tokens and temporal_layers > 0
+        if self.enable_temporal_tokens:
+            temporal_ff_dim = int(transformer_dim * temporal_mlp_ratio)
+            temporal_encoder_layer = nn.TransformerEncoderLayer(
+                d_model=transformer_dim,
+                nhead=temporal_num_heads,
+                dim_feedforward=temporal_ff_dim,
+                dropout=temporal_dropout,
+                activation="gelu",
+                batch_first=True,
+                norm_first=True,
+            )
+            self.temporal_token_transformer = nn.TransformerEncoder(
+                temporal_encoder_layer,
+                num_layers=temporal_layers,
+            )
+            self.temporal_token_norm = nn.LayerNorm(transformer_dim)
+        else:
+            self.temporal_token_transformer = nn.Identity()
+            self.temporal_token_norm = nn.Identity()
+
         self.initialize()
 
+    def _prepare_geometry_embeddings(
+        self,
+        geometry_embeddings: torch.Tensor,
+        batch_size: int,
+        device: torch.device,
+    ):
+        if geometry_embeddings is None:
+            return None
+
+        def _normalize_single(feature: torch.Tensor) -> torch.Tensor:
+            if feature.dim() == 5:
+                b, s = feature.shape[:2]
+                feature = feature.reshape(b * s, *feature.shape[2:])
+
+            if feature.dim() != 4:
+                raise ValueError(f"Expected geometry feature with 4D/5D shape, got {tuple(feature.shape)}")
+
+            if feature.shape[1] == self.transformer_dim:
+                normalized = feature
+            elif feature.shape[-1] == self.transformer_dim:
+                normalized = feature.permute(0, 3, 1, 2)
+            else:
+                raise ValueError(
+                    f"Geometry channel dim does not match transformer dim={self.transformer_dim}. "
+                    f"Got shape {tuple(feature.shape)}"
+                )
+
+            if normalized.shape[0] == 1 and batch_size > 1:
+                normalized = normalized.repeat(batch_size, 1, 1, 1)
+
+            if normalized.shape[0] != batch_size:
+                raise ValueError(
+                    f"Geometry batch mismatch: got {normalized.shape[0]}, expected {batch_size}"
+                )
+
+            return normalized.to(device)
+
+        if torch.is_tensor(geometry_embeddings):
+            return _normalize_single(geometry_embeddings)
+
+        if isinstance(geometry_embeddings, (list, tuple)):
+            normalized_list = [_normalize_single(feat) for feat in geometry_embeddings]
+            if len(normalized_list) == 0:
+                return None
+            return normalized_list
+
+        raise TypeError(f"Unsupported geometry embedding type: {type(geometry_embeddings)}")
+
+    def _apply_temporal_token_transformer(
+        self,
+        token_embeddings: torch.Tensor,
+        num_frames: int,
+    ) -> torch.Tensor:
+        if not self.enable_temporal_tokens or num_frames is None or num_frames <= 1:
+            return token_embeddings
+
+        # Input shape: [B*S, 3, dim] where B is batch_size, S is num_frames
+        total_frames, num_tokens, token_dim = token_embeddings.shape
+        if total_frames % num_frames != 0:
+            raise ValueError(
+                f"Temporal token reshape mismatch: total_frames={total_frames}, num_frames={num_frames}"
+            )
+
+        batch_size = total_frames // num_frames
+        
+        # Reshape to [B, S, 3, dim]
+        token_seq = token_embeddings.view(batch_size, num_frames, num_tokens, token_dim)
+        
+        # Transpose to [B, 3, S, dim], then reshape to [B*3, S, dim]
+        # This processes each token type independently, with batch_size*3 sequences
+        token_seq = token_seq.permute(0, 2, 1, 3).contiguous()
+        token_seq = token_seq.view(batch_size * num_tokens, num_frames, token_dim)
+        
+        # Apply temporal transformer - processes temporal dimension per token type without crossing batches
+        token_seq = self.temporal_token_transformer(token_seq)
+        token_seq = self.temporal_token_norm(token_seq)
+        
+        # Reshape back to [B, 3, S, dim], then transpose to [B, S, 3, dim]
+        token_seq = token_seq.view(batch_size, num_tokens, num_frames, token_dim)
+        token_seq = token_seq.permute(0, 2, 1, 3).contiguous()
+        
+        # Reshape back to [B*S, 3, dim]
+        token_seq = token_seq.view(total_frames, num_tokens, token_dim)
+
+        return token_seq
+
+    @staticmethod
+    def _share_scale_token_across_frames(scale_token: torch.Tensor, num_frames: int) -> torch.Tensor:
+        if num_frames is None or num_frames <= 1:
+            return scale_token
+
+        # Input shape: [B*S, dim] where B is batch_size, S is num_frames
+        total_frames, token_dim = scale_token.shape
+        if total_frames % num_frames != 0:
+            raise ValueError(
+                f"Scale token reshape mismatch: total_frames={total_frames}, num_frames={num_frames}"
+            )
+
+        batch_size = total_frames // num_frames
+        
+        # Reshape to [B, S, dim]
+        scale_token = scale_token.view(batch_size, num_frames, token_dim)
+        
+        # Compute mean across frames for each batch: [B, 1, dim]
+        shared_scale_token = scale_token.mean(dim=1, keepdim=True)
+        
+        # Expand back to [B, S, dim] - share the same value across all frames
+        shared_scale_token = shared_scale_token.expand(-1, num_frames, -1)
+        
+        # Make contiguous and reshape back to [B*S, dim]
+        return shared_scale_token.contiguous().view(total_frames, token_dim)
 
     def forward(
         self,
         cam_int: torch.Tensor,
-        geometry_embeddings_list: torch.Tensor,
+        geometry_embeddings: torch.Tensor,
         image_embeddings: torch.Tensor,
         image_pe: torch.Tensor,
         sparse_prompt_embeddings: torch.Tensor,
         dense_prompt_embeddings: torch.Tensor,
         crossperson: bool,
+        num_frames: int = None,
         save_attn: bool = False,
         attn_output_dir: str = "./output_attn",
     ) -> Tuple[torch.Tensor, torch.Tensor]:
@@ -98,9 +237,14 @@ class SMPLDecoder(nn.Module):
         if dense_prompt_embeddings is not None:
             src = src + dense_prompt_embeddings
         # src:  torch.Size([50, 1024, 37, 37])
+        geometry_embeddings_list = []
+        if num_frames is None and geometry_embeddings is not None and geometry_embeddings.dim() == 5:
+            num_frames = geometry_embeddings.shape[1]
 
-        print("geometry_embeddings_list: ", geometry_embeddings_list[0].shape)
-        print("src: ", src.shape)
+        geometry_embeddings = geometry_embeddings.reshape(-1, *geometry_embeddings.shape[2:]) if geometry_embeddings is not None else None
+        if geometry_embeddings is not None:
+            for i in range(4):
+                geometry_embeddings_list.append(geometry_embeddings)
         # Run the transformer
         if save_attn:
             hs, src, attn_outputs = self.transformer(
@@ -114,7 +258,11 @@ class SMPLDecoder(nn.Module):
             self._save_attention_heatmaps(attn_outputs, attn_output_dir)
         else:
             hs, src = self.transformer(src, pos_src, geometry_embeddings_list, tokens, crossperson=crossperson)
-        smpl_token, loc_token, scale_token = hs[:, :3, :].permute(1, 0, 2)
+
+        token_embeddings = hs[:, :3, :]
+        token_embeddings = self._apply_temporal_token_transformer(token_embeddings, num_frames)
+        smpl_token, loc_token, scale_token = token_embeddings.permute(1, 0, 2)
+        scale_token = self._share_scale_token_across_frames(scale_token, num_frames)
 
         # Predictions
         pose = self.pose_head(smpl_token) + self.init_pose
@@ -127,6 +275,10 @@ class SMPLDecoder(nn.Module):
         transl = self.decode_transl(cam_int, transl_c, depth_c)
         
         smplx_params = torch.cat([pose, transl, shape], dim=-1)
+        # scale_token:  torch.Size([30, 1024])
+        # scale_token after sharing:  torch.Size([30, 1024])
+        # smplx_params:  torch.Size([30, 145])
+        # scale:  torch.Size([30, 1])
 
         return smplx_params, scale
     
@@ -246,7 +398,7 @@ class SMPLDecoder(nn.Module):
         init_betas = torch.zeros([1,10])
         init_pose = torch.cat([torch.tensor([[1.,0,0,0,-1,0]]),
                                torch.tensor([[1.,0,0,0,1,0]]).tile(21)], dim=1)
-        init_scale = torch.tensor([[0.0]])
+        init_scale = torch.tensor([[1.0]])
 
         self.register_buffer('init_pose', init_pose)
         self.register_buffer('init_betas', init_betas)

@@ -90,11 +90,22 @@ python inference/inference.py \
 torchrun --nproc_per_node=4 launch.py --config exp_46_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_scale_with_pred_depth.yaml
 python inference/inference.py \
     --video_path /vast/projects/lingjie6/egocentric-video-model/boaoshi/eval_dataset/3DPW/imageFiles/downtown_walkUphill_00 \
-    --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_45_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature/ckpts/checkpoint_150.pt \
+    --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_45_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature/ckpts/checkpoint_300.pt \
     --cfg training/config/exp_45_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature.yaml
 12.
 torchrun --nproc_per_node=4 launch.py --config exp_46_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_full_params
+python inference/inference.py \
+    --video_path /vast/projects/lingjie6/egocentric-video-model/boaoshi/eval_dataset/3DPW/imageFiles/downtown_walkUphill_00 \
+    --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_46_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_full_params/ckpts/checkpoint_400.pt \
+    --cfg training/config/exp_46_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_full_params.yaml
 
+
+torchrun --nproc_per_node=4 launch.py --config exp_47_finetune_smpl_decoder_after_pretrain_with_17_VGGT_feature.yaml
+torchrun --nproc_per_node=4 launch.py --config exp_48_finetune_smpl_decoder_no_pretrain_with_17_VGGT_feature.yaml
+
+torchrun --nproc_per_node=3 launch.py --config exp_49_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_direct_mask.yaml
+
+torchrun --nproc_per_node=1 launch.py --config exp_50_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_temporal_transformer.yaml
 13.
 torchrun --nproc_per_node=4 launch.py --config ablation_1_pretrain_vggt_raw_with_bedlam2.yaml
 ablation (where to apply mask)
@@ -114,5 +125,8 @@ torchrun --nproc_per_node=2 launch.py --config ablation_2_pretrain_vggt_raw_laye
 torchrun --nproc_per_node=2 launch.py --config ablation_2_pretrain_vggt_raw_reverse_finetune_decoder.yaml
 
 
-1. 
-2. 
+export __GLX_VENDOR_LIBRARY_NAME=nvidia
+export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
+export EGL_PLATFORM=surfaceless
+unset LD_LIBRARY_PATH
+unset DISPLAY

@@ -208,7 +208,8 @@ class VDPM(nn.Module):
                 img_pe, 
                 sparse_prompt_embeddings, 
                 dense_prompt_embeddings, 
-                crossperson=False
+                crossperson=False,
+                num_frames=S,
             )
             smplx_params = smplx_params.reshape(B, S, -1)
             scale = scale.reshape(B, S, -1)
@@ -329,7 +330,8 @@ class VDPM(nn.Module):
                 img_pe, 
                 sparse_prompt_embeddings, 
                 dense_prompt_embeddings, 
-                crossperson=False
+                crossperson=False,
+                num_frames=S,
             )
             smplx_params = smplx_params.reshape(B, S, -1)
             scale = scale.reshape(B, S, -1)

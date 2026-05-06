@@ -104,13 +104,10 @@ class TwoWayTransformer(nn.Module):
         # BxCxHxW -> BxHWxC == B x N_image_tokens x C
         bs, c, h, w = image_embedding.shape
         hmr_feature_size= h * w
-        print("image_embedding: ", image_embedding.shape)
         image_embedding = image_embedding.flatten(2).permute(0, 2, 1)
         image_pe = image_pe.flatten(2).permute(0, 2, 1)
-        for i in range(len(geometry_embeddings_list)):
-            geometry_embeddings_list[i] = geometry_embeddings_list[i].flatten(2).permute(0, 2, 1)
-        print("image_embedding: ", image_embedding.shape)
-        print("geometry_embeddings_list[0]: ", geometry_embeddings_list[0].shape)
+        geometry_hw_list = [(g.shape[2], g.shape[3]) for g in geometry_embeddings_list]
+        geometry_embeddings_list = [g.flatten(2).permute(0, 2, 1) for g in geometry_embeddings_list]
 
         # Prepare queries
         queries = point_embedding

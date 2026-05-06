@@ -393,12 +393,36 @@ if __name__ == "__main__":
 #     --model_type "unish"
 
 
+
 # python evaluation_tools/evaluate.py \
 #     --eval_dataset 3dpw \
-#     --name "exp_42_smplx_decoder_finetune_under_mask_pretrain" \
-#     --model_cfg_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/exp_42_smplx_decoder_finetune_under_mask_pretrain.yaml" \
-#     --model_ckpt_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_42_smplx_decoder_finetune_under_mask_pretrain/ckpts/checkpoint_120.pt" \
-#     --model_type "vggt"
+#     --name "exp_49_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_direct_mask" \
+#     --model_cfg_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/exp_49_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_direct_mask.yaml" \
+#     --model_ckpt_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_49_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_direct_mask/ckpts/checkpoint_115.pt" \
+#     --model_type "vggt" \
+#     --downsample_rate 6
+
+# python evaluation_tools/evaluate.py \
+#     --eval_dataset 3dpw \
+#     --name "exp_46_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_full_params" \
+#     --model_cfg_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/exp_46_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_full_params.yaml" \
+#     --model_ckpt_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_46_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_full_params/ckpts/checkpoint_400.pt" \
+#     --model_type "vggt" \
+#     --downsample_rate 6
+
+# python evaluation_tools/evaluate.py \
+#     --eval_dataset 3dpw \
+#     --name "exp_50_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_temporal_transformer" \
+#     --model_cfg_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/config/exp_50_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_temporal_transformer.yaml" \
+#     --model_ckpt_path "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_50_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_temporal_transformer/ckpts/checkpoint_150.pt" \
+#     --model_type "vggt" \
+#     --downsample_rate 6
+
+
+
+
+
+
 
 
 # python evaluation_tools/evaluate.py \

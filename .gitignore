@@ -4,6 +4,11 @@
 training/output_vis_smpl
 scripts/annotated_images
 inference_results_video/
+inference_results_video_large/
+inference_results_video_old/
+inference_results_video_usefull/
+inference_results_video_version_/
+inference_results_video_version_2/
 *.tar.gz
 inputs
 .conda

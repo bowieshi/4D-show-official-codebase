@@ -1,0 +1,403 @@
+defaults:
+  - default_dataset.yaml
+
+# exp_name: exp_22_vggt_phmr_896to518_w_chamfer
+exp_name: exp_48_finetune_smpl_decoder_no_pretrain_with_17_VGGT_feature.yaml
+img_size: 518
+num_workers: 4
+seed_value: 42
+accum_steps: 1    # We did not use gradient accumulation in our training, while if you suffer from OOM, you can try to use it.
+patch_size: 14
+val_epoch_freq: 5
+max_img_per_gpu: 30
+
+model_folder: "/vast/projects/lingjie6/egocentric-video-model/boaoshi/BEDLAM/data_processing/bedlam_data/body_models/smplx_neutral_head/models_lockedhead/smplx"
+densepose_rgb_path: "/vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/densepose/smplx_densepose.npz"
+limit_train_batches: 80000
+limit_val_batches: 4000
+
+mode: train
+
+
+data:
+  # The code for data still looks too complicated. I should refactor this again (do I have time?...)
+  train:
+    _target_: data.dynamic_dataloader.DynamicTorchDataset
+    num_workers: ${num_workers}
+    max_img_per_gpu: ${max_img_per_gpu}
+    shuffle: False
+    common_config:
+      img_nums: [5, 5]
+      img_size: ${img_size}
+      patch_size: ${patch_size}
+      debug: False
+      repeat_batch: False
+      aug_scale: False
+      landscape_check: True
+
+      augs:
+        cojitter: False
+        cojitter_ratio: 0.5
+        scales: null
+        aspects: [1.0, 1.0]
+        color_jitter: null
+        gray_scale: False
+        gau_blur: False
+      
+    dataset:
+      _target_: data.composed_dataset.ComposedDataset
+      dataset_configs:
+        # - _target_: data.datasets.co3d.Co3dDataset
+        #   split: train
+        #   CO3D_DIR: /mnt/kostas_home/boaoshi/co3d_dataset
+        #   CO3D_ANNOTATION_DIR: /mnt/kostas_home/boaoshi/co3d_anno
+        # - _target_: data.datasets.humman.HummanDataset
+        #   split: train
+        #   Humman_DIR: /mnt/kostas_home/boaoshi/humman_release_v1.0_point
+        # - _target_: data.datasets.behave.BehaveDataset
+        #   split: train
+        #   Behave_DIR: /mnt/kostas_home/boaoshi/behave
+        #   Behave_ANNOTATION_DIR: /mnt/kostas_home/boaoshi/behave/split
+        # - _target_: data.datasets.bedlam.BEDLAMDataset
+        #   split: train
+        #   BEDLAM_DIR: /mnt/kostas_home/boaoshi/bedlam_decompress
+        #   VIT_FEATURE_PATH: /home/boaoshi/vggt/scripts/vit_feature
+        - _target_: data.datasets.bedlam2.BEDLAM2Dataset
+          split: train
+          BEDLAM2_DIR: /vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2
+          BEDLAM2_LABEL: /vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2_labels
+  val:
+    _target_: data.dynamic_dataloader.DynamicTorchDataset
+    num_workers: ${num_workers}
+    max_img_per_gpu: ${max_img_per_gpu}
+    shuffle: False
+    common_config:
+      img_nums: [5, 5]
+      img_size: ${img_size}
+      patch_size: ${patch_size}
+      debug: False
+      repeat_batch: False
+      aug_scale: False
+      landscape_check: True
+
+      augs:
+        cojitter: False
+        cojitter_ratio: 0.5
+        scales: null
+        aspects: [1.0, 1.0]
+        color_jitter: null
+        gray_scale: False
+        gau_blur: False
+    dataset:
+      _target_: data.composed_dataset.ComposedDataset
+      dataset_configs:
+        # - _target_: data.datasets.co3d.Co3dDataset
+        #   split: test
+        #   CO3D_DIR: /mnt/kostas_home/boaoshi/co3d_dataset
+        #   CO3D_ANNOTATION_DIR: /mnt/kostas_home/boaoshi/co3d_anno
+        # - _target_: data.datasets.humman.HummanDataset
+        #   split: test
+        #   Humman_DIR: /mnt/kostas_home/boaoshi/humman_release_v1.0_point
+        # - _target_: data.datasets.behave.BehaveDataset
+        #   split: test
+        #   Behave_DIR: /mnt/kostas_home/boaoshi/behave
+        # - _target_: data.datasets.bedlam.BEDLAMDataset
+        #   split: test
+        #   BEDLAM_DIR: /mnt/kostas_home/boaoshi/bedlam_decompress
+        #   VIT_FEATURE_PATH: /home/boaoshi/vggt/scripts/vit_feature
+        - _target_: data.datasets.bedlam2.BEDLAM2Dataset
+          split: test
+          BEDLAM2_DIR: /vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2
+          BEDLAM2_LABEL: /vast/projects/lingjie6/egocentric-video-model/boaoshi/train_datasets/bedlam2_labels
+
+logging:
+  log_dir: logs
+  log_visuals: False
+  log_freq: 1
+  log_level_primary: DEBUG
+  log_level_secondary: WARNING
+  all_ranks: False
+  tensorboard_writer:
+    _target_: train_utils.tb_writer.TensorBoardLogger
+    path: ${logging.log_dir}/tensorboard
+  scalar_keys_to_log:
+    train:
+      keys_to_log:
+        - loss_objective
+        - loss_camera
+        - loss_T
+        - loss_R
+        - loss_FL
+
+        - loss_conf_depth
+        - loss_reg_depth
+        - loss_grad_depth
+
+        - loss_conf_point_invariant
+        - loss_reg_point_invariant
+        - loss_grad_point_invariant
+
+        - loss_conf_point_variant
+        - loss_reg_point_variant
+        - loss_grad_point_variant
+
+        - loss_conf_depth_mask_crop
+        - loss_reg_depth_mask_crop
+        - loss_grad_depth_mask_crop
+
+        # - loss_conf_densepose
+        # - loss_reg_densepose
+        # - loss_grad_densepose
+
+        - loss_smplx_param
+        - loss_scale
+        - loss_joints_3d
+        - loss_vertices_3d
+        - loss_joints_2d
+        - loss_smplx_transl
+        # - loss_chamfer
+    val:
+      keys_to_log:
+        - loss_objective
+        - loss_camera
+        - loss_T
+        - loss_R
+        - loss_FL
+        
+        - loss_conf_depth
+        - loss_reg_depth
+        - loss_grad_depth
+
+        - loss_conf_point_invariant
+        - loss_reg_point_invariant
+        - loss_grad_point_invariant
+        
+        - loss_conf_point_variant
+        - loss_reg_point_variant
+        - loss_grad_point_variant
+
+        - loss_conf_depth_mask_crop
+        - loss_reg_depth_mask_crop
+        - loss_grad_depth_mask_crop
+
+        # - loss_conf_densepose
+        # - loss_reg_densepose
+        # - loss_grad_densepose
+
+        - loss_smplx_param
+        - loss_scale
+        - loss_joints_3d
+        - loss_vertices_3d
+        - loss_joints_2d
+        - loss_smplx_transl
+        # - loss_chamfer
+
+
+checkpoint:
+  save_dir: logs/${exp_name}/ckpts
+  save_freq: 5
+  # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_42_pretrain_densepose_with_mask/ckpts/checkpoint_100.pt
+  # resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_45_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature/ckpts/checkpoint_115.pt
+  resume_checkpoint_path: /vast/projects/lingjie6/egocentric-video-model/boaoshi/pretrained_model/vggt/model.pt
+  strict: False
+
+
+loss:
+  _target_: loss.MultitaskLoss
+  camera: 
+    weight: 5.0
+    loss_type: "l1" # The paper uses smooth l1 loss, but we found l1 loss is more stable than smooth l1 and l2 loss.  
+  # If you want to enable point, use the following config
+  point: 
+    weight: 1.0
+    gradient_loss_fn: "normal" 
+    valid_range: 0.98
+  depth:
+    weight: 1.0
+    gradient_loss_fn: "gradient" 
+    valid_range: 0.98
+  mask_supervision:
+    weight: 1.0
+    gradient_loss_fn: "gradient"
+    valid_range: -1
+  # dynamic:
+  #   weight: 1.0
+  #   gradient_loss_fn: "normal" 
+  #   valid_range: 0.98
+  densepose:
+    weight: 1.0
+    gradient_loss_fn: "none"
+    valid_range: 0.98
+  smplx:
+    weight: 1.0
+  track: null
+
+
+
+
+optim:
+  param_group_modifiers: False
+
+  optimizer:
+    _target_: torch.optim.AdamW
+    lr: 5e-5
+    weight_decay: 0.05
+
+  frozen_module_names:
+      - "*aggregator*"  # example, freeze the aggregator
+      - "*camera_head*"
+      - "*point_head*"
+      - "*depth_head*"
+      - "*image_encoder*"
+      - "*prompt_encoder*"
+      - "*cam_encoder*"
+
+  amp:
+    enabled: True
+    amp_dtype: bfloat16
+  gradient_clip:
+    _target_: train_utils.gradient_clip.GradientClipper
+    configs:
+      - module_name: ["aggregator"]
+        max_norm: 1.0   # feel free to reduce this if you see instabilities
+        norm_type: 2
+      - module_name: ["depth"]
+        max_norm: 1.0   # feel free to reduce this if you see instabilities
+        norm_type: 2
+      - module_name: ["camera"]
+        max_norm: 1.0   # feel free to reduce this if you see instabilities
+        norm_type: 2
+      - module_name: ["point"]
+        max_norm: 1.0   # feel free to reduce this if you see instabilities
+        norm_type: 2
+      - module_name: ["decoder"]
+        max_norm: 1.0   # feel free to reduce this if you see instabilities
+        norm_type: 2
+      - module_name: ["densepose"]
+        max_norm: 1.0   # feel free to reduce this if you see instabilities
+        norm_type: 2
+      - module_name: ["prompt"]
+        max_norm: 1.0
+        norm_type: 2
+      - module_name: ["smpl_decoder"]
+        max_norm: 5.0
+        norm_type: 2
+      - module_name: ["image_encoder"]
+        max_norm: 1.0
+        norm_type: 2
+      - module_name: ["cam_encoder"]
+        max_norm: 1.0
+        norm_type: 2
+      - module_name: ["geometry_injector"]
+        max_norm: 1.0
+        norm_type: 2
+      - module_name: ["human_mask_head"]
+        max_norm: 1.0
+        norm_type: 2
+      - module_name: ["mask_encoder"]
+        max_norm: 1.0
+        norm_type: 2
+      - module_name: ["point_mask_head"]
+        max_norm: 1.0
+        norm_type: 2
+      - module_name: ["depth_mask_head"]
+        max_norm: 1.0
+        norm_type: 2
+  options:
+    lr:
+      # - scheduler:
+      #     _target_: fvcore.common.param_scheduler.CompositeParamScheduler
+      #     schedulers:
+      #       - _target_: fvcore.common.param_scheduler.LinearParamScheduler
+      #         start_value: 1e-8
+      #         end_value: 5e-5
+      #       - _target_: fvcore.common.param_scheduler.CosineParamScheduler
+      #         start_value: 5e-5
+      #         end_value: 1e-8
+      #     lengths: [0.05, 0.95]
+      #     interval_scaling: ['rescaled', 'rescaled']
+      - scheduler:
+          _target_: fvcore.common.param_scheduler.CompositeParamScheduler
+          schedulers:
+            # - _target_: fvcore.common.param_scheduler.LinearParamScheduler
+            #   start_value: 1e-8
+            #   end_value: 5e-5
+            - _target_: fvcore.common.param_scheduler.CosineParamScheduler
+              start_value: 5e-5
+              end_value: 1e-8
+          lengths: [1.0]
+          interval_scaling: ['rescaled']
+
+    weight_decay:
+      - scheduler:
+          _target_: fvcore.common.param_scheduler.ConstantParamScheduler
+          value: 0.05
+
+
+
+
+max_epochs: 5000
+
+model:
+  # _target_: vggt.dpm.model.VDPM
+  _target_: vggt.models.vggt.VGGT
+  cfg:
+    name: dpm-video
+    pretrained: ~/.cache/torch/hub/checkpoints/vdpm_model.pt
+    # pretrained: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_08_only_variant_densepose_pretrain/ckpts/checkpoint_10.pt
+    # pretrained: /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_07_only_variant_densepose_pretrain/ckpts/checkpoint_20.pt
+    decoder_depth: 4
+    stage: "pretrain"
+    enable_densepose: True
+    enable_vggt_mask_encoder: True
+    direct_patch_mask: False
+    enable_smplx: True
+    enable_invariant_pointmap: False
+    decoder_enable_mask: False
+    densepose_pretrain_ckpt_path: "/vast/projects/lingjie6/egocentric-video-model/boaoshi/pretrained_model/vggt/model.pt"
+
+    smplx_cfg:
+      BACKBONE: 'dinov2_vitl14'
+      IMG_SIZE: 896
+      PATCH_SIZE: 14
+      EMBED_DIM: 1024
+      MLP_DIM: 1024
+      DECODER_DEPTH: 4
+      REGRESSOR_DEPTH: 2
+      TRANSFORMER: 'cross-person'
+      PROMPT_TYPE: 'prompt'
+      TRANSL: 'root'
+      MASK_PROMPT: True
+      INVERSE_DEPTH: True
+      enable_phmr_encoder: True
+      PHMR_PRETRAINED_CKPT_PATH: "/vast/projects/lingjie6/egocentric-video-model/boaoshi/baseline/PromptHMR/data/pretrain/phmr/checkpoint.ckpt"
+    
+    vggt_cond_cfg:
+      name: "ModulatedMultiViewCond"
+      channels: 1024
+      ctx_channels: 2048
+      num_heads: 16
+      mlp_ratio: 4
+      attn_mode: full
+      use_checkpoint: False
+      use_rope: False
+      share_mod: False
+      qk_rms_norm: True
+      qk_rms_norm_cross: False
+      use_fp16: True
+
+
+distributed:
+  # check https://docs.pytorch.org/docs/stable/generated/torch.nn.parallel.DistributedDataParallel.html for options
+  backend: nccl
+  comms_dtype: None
+  find_unused_parameters: True
+  timeout_mins: 30
+  gradient_as_bucket_view: True  # Less memory used
+  bucket_cap_mb: 25
+  broadcast_buffers: True
+
+cuda:
+    cudnn_deterministic: False
+    cudnn_benchmark: False
+    allow_tf32: True
