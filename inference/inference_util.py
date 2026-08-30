@@ -2351,8 +2351,8 @@ def run_visualization(scene_point_clouds, smpl_meshes, smpl_points_for_camera, o
     mesh_mat.base_roughness = 0.8
 
     # Setup camera projection - will be updated per frame if using predicted camera
-    # default_fov = 60
-    default_fov = 45
+    default_fov = 60
+    # default_fov = 45
     render.scene.camera.set_projection(default_fov, RENDER_WIDTH/RENDER_HEIGHT, 0.1, 100.0,
                                        o3d.visualization.rendering.Camera.FovType.Vertical)
 

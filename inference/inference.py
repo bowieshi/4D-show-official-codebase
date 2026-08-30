@@ -391,6 +391,17 @@ def inference_sequence(
         results_processed["net_outputs"]["valid_human_points_world_list"] = valid_points_world_list
     return results_processed
     
+def load_masks(masks_path_root):
+    masks_path = sorted([os.path.join(masks_path_root, f) for f in os.listdir(masks_path_root) if f.endswith(".png")])
+    masks = []
+    for mask_path in masks_path:
+        mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)  # [H, W], values in [0,255]
+        mask_tensor = torch.from_numpy(mask).unsqueeze(0).float() / 255.0  # [1, H, W], values in [0,1]
+        masks.append(mask_tensor)
+    masks = torch.stack(masks, dim=0)  # [T, 1, H, W]
+    masks = masks.permute(1, 0, 2, 3)  # [1, T, H, W]
+    return masks
+
 
 def main():
     parser = argparse.ArgumentParser(description="Video Inference Script")
@@ -404,7 +415,7 @@ def main():
     parser.add_argument("--body_models_path", type=str, default="/vast/projects/lingjie6/egocentric-video-model/boaoshi/baseline/PromptHMR/data/body_models", help="Path to SMPL body models")
     parser.add_argument("--device", type=str, default="cuda", help="Device to run inference on")
     parser.add_argument("--save_results", action="store_true", default=True, help="Save additional results including smpl_points_for_camera (default: True)")
-    parser.add_argument("--chunk_size", type=int, default=40, help="Number of frames to process in each chunk during inference (default: 30)")
+    parser.add_argument("--chunk_size", type=int, default=30, help="Number of frames to process in each chunk during inference (default: 30)")
     parser.add_argument("--gpu_id", type=int, default=0, help="GPU ID to use for inference (default: 0)")
     parser.add_argument("--camera_mode", type=str, default="fixed", choices=["predicted", "fixed"], help="Camera mode: 'predicted' uses model-predicted camera parameters, ""'fixed' uses a fixed camera angle (default: predicted)")
     parser.add_argument("--human_idx", type=int, default=0, help="Human index to process (default: 0)")
@@ -468,6 +479,10 @@ def main():
     masks = data_dict["human_masks"].float()      # [1, T, 1920, 1440]
     # masks = thin_human_masks(masks, kernel_size=args.mask_erode_kernel, iterations=args.mask_erode_iters)
     masks = masks.float() * 255.0
+    # mask_path = args.video_path.replace("images", "masks")
+    # masks = load_masks(mask_path) * 255.0
+    # masks = masks[:, ::int(args.original_fps / args.fps), :, :]  # Downsample masks to match target FPS
+    # print("masks after loading: ", masks.shape, masks.min(), masks.max())
 
     T, _, H_img, W_img = images.shape
     masks_resized = F.interpolate(masks.float(), size=(H_img, W_img), mode="nearest")

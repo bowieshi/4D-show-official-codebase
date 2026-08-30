@@ -9,6 +9,9 @@ inference_results_video_old/
 inference_results_video_usefull/
 inference_results_video_version_/
 inference_results_video_version_2/
+inference_results_video_low_fps/
+inference_results_video_version_3/
+inference_results_video_version_54/
 *.tar.gz
 inputs
 .conda

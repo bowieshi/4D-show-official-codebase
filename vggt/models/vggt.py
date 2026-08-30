@@ -827,6 +827,7 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
                 patch_h,
                 patch_w,
             )
+            # fused_depth_projected_features = selected_depth_feature
             # direct_mask = False
             # if direct_mask:
             #     mask_feature = mask_encoder_input.view(B, S, 1, patch_h * 4, patch_w * 4)
@@ -859,8 +860,8 @@ class VGGT(nn.Module, PyTorchModelHubMixin):
             images_interpolate_normalized = normalization(images_interpolate)
             if self.cfg.smplx_cfg.enable_phmr_encoder:
                 image_embeddings = self.image_encoder(images_interpolate_normalized) # torch.Size([B*S, 2048, 64, 64])
-                # cam_int_b = self.cam_int.expand(B*S, -1, -1).to(image_embeddings.device)
-                cam_int_b = pred_intrinsics.reshape(B*S, 3, 3)
+                cam_int_b = self.cam_int.expand(B*S, -1, -1).to(image_embeddings.device)
+                # cam_int_b = pred_intrinsics.reshape(B*S, 3, 3)
                 image_embeddings = self.cam_encoder(image_embeddings, cam_int_b)
             else:
                 image_embeddings = None

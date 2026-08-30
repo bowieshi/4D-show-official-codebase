@@ -92,6 +92,12 @@ python inference/inference.py \
     --video_path /vast/projects/lingjie6/egocentric-video-model/boaoshi/eval_dataset/3DPW/imageFiles/downtown_walkUphill_00 \
     --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_45_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature/ckpts/checkpoint_300.pt \
     --cfg training/config/exp_45_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature.yaml
+
+python inference/inference.py \
+    --video_path /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/test_imgs/outdoor_downsampled \
+    --checkpoint /vast/projects/lingjie6/egocentric-video-model/boaoshi/VGGT-HMR/training/logs/exp_45_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature/ckpts/checkpoint_300.pt \
+    --cfg training/config/exp_45_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature.yaml
+
 12.
 torchrun --nproc_per_node=4 launch.py --config exp_46_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_full_params
 python inference/inference.py \
