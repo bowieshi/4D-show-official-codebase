@@ -1,26 +1,28 @@
 <div align="center">
-<h1>VGGT: Visual Geometry Grounded Transformer</h1>
+<h1>SHOW: Scene and Human in One World: Reconstruction in a Feedforward Pass</h1>
 
-<a href="https://jytime.github.io/data/VGGT_CVPR25.pdf" target="_blank" rel="noopener noreferrer">
+<a href="https://arxiv.org/pdf/2606.27720v1" target="_blank" rel="noopener noreferrer">
   <img src="https://img.shields.io/badge/Paper-VGGT" alt="Paper PDF">
 </a>
-<a href="https://arxiv.org/abs/2503.11651"><img src="https://img.shields.io/badge/arXiv-2503.11651-b31b1b" alt="arXiv"></a>
+<a href="https://arxiv.org/abs/2606.27720v1"><img src="https://img.shields.io/badge/arXiv-2503.11651-b31b1b" alt="arXiv"></a>
 <a href="https://vgg-t.github.io/"><img src="https://img.shields.io/badge/Project_Page-green" alt="Project Page"></a>
-<a href='https://huggingface.co/spaces/facebook/vggt'><img src='https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Demo-blue'></a>
+<a href='https://bowieshi.github.io/SHOW-project-page/'><img src='https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Demo-blue'></a>
 
 
-**[Visual Geometry Group, University of Oxford](https://www.robots.ox.ac.uk/~vgg/)**; **[Meta AI](https://ai.facebook.com/research/)**
+**[GRASP Lab, University of Pennsylvania](https://www.grasp.upenn.edu/)**
 
-
-[Jianyuan Wang](https://jytime.github.io/), [Minghao Chen](https://silent-chen.github.io/), [Nikita Karaev](https://nikitakaraevv.github.io/), [Andrea Vedaldi](https://www.robots.ox.ac.uk/~vedaldi/), [Christian Rupprecht](https://chrirupp.github.io/), [David Novotny](https://d-novotny.github.io/)
+[Boao Shi](https://bowieshi.github.io/), [Qiao Feng](https://fengq1a0.github.io/), [Yiming Huang](https://yh2371.github.io/), [Lingjie Liu](https://lingjie0206.github.io/)
 </div>
 
 ```bibtex
-@inproceedings{wang2025vggt,
-  title={VGGT: Visual Geometry Grounded Transformer},
-  author={Wang, Jianyuan and Chen, Minghao and Karaev, Nikita and Vedaldi, Andrea and Rupprecht, Christian and Novotny, David},
-  booktitle={Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition},
-  year={2025}
+@misc{shi2026show,
+      title={Scene and Human in One World: Reconstruction in a Feedforward Pass}, 
+      author={Boao Shi and Qiao Feng and Yiming Huang and Lingjie Liu},
+      year={2026},
+      eprint={2606.27720},
+      archivePrefix={arXiv},
+      primaryClass={cs.CV},
+      url={https://arxiv.org/abs/2606.27720},
 }
 ```
 
