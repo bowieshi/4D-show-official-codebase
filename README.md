@@ -2,12 +2,10 @@
 <h1>SHOW: Scene and Human in One World: Reconstruction in a Feedforward Pass</h1>
 
 <a href="https://arxiv.org/pdf/2606.27720v1" target="_blank" rel="noopener noreferrer">
-  <img src="https://img.shields.io/badge/Paper-VGGT" alt="Paper PDF">
+  <img src="https://img.shields.io/badge/Paper-PDF-red" alt="Paper PDF">
 </a>
-<a href="https://arxiv.org/abs/2606.27720v1"><img src="https://img.shields.io/badge/arXiv-2503.11651-b31b1b" alt="arXiv"></a>
-<a href="https://vgg-t.github.io/"><img src="https://img.shields.io/badge/Project_Page-green" alt="Project Page"></a>
-<a href='https://bowieshi.github.io/SHOW-project-page/'><img src='https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Demo-blue'></a>
-
+<a href="https://arxiv.org/abs/2606.27720v1"><img src="https://img.shields.io/badge/arXiv-2606.27720-b31b1b" alt="arXiv"></a>
+<a href="https://bowieshi.github.io/SHOW-project-page/"><img src="https://img.shields.io/badge/Project_Page-green" alt="Project Page"></a>
 
 **[GRASP Lab, University of Pennsylvania](https://www.grasp.upenn.edu/)**
 
@@ -16,7 +14,7 @@
 
 ```bibtex
 @misc{shi2026show,
-      title={Scene and Human in One World: Reconstruction in a Feedforward Pass}, 
+      title={Scene and Human in One World: Reconstruction in a Feedforward Pass},
       author={Boao Shi and Qiao Feng and Yiming Huang and Lingjie Liu},
       year={2026},
       eprint={2606.27720},
@@ -26,267 +24,459 @@
 }
 ```
 
-## Updates
+**SHOW** reconstructs the full 3D world — the *scene* (cameras, depth maps, point maps) **and** the *human* (SMPL-X body mesh) — from egocentric video in a single feedforward pass. It builds on [VGGT](https://github.com/facebookresearch/vggt) (CVPR 2025 Best Paper) and extends it with (i) a DensePose-pretrained backbone that injects projected depth features into a human-mask token decoder, and (ii) a promptable SMPL-X decoder that regresses the human in a unified world coordinate system with the scene.
 
-- [July 29, 2025] We've updated the license for VGGT to permit **commercial use** (excluding military applications). All code in this repository is now under a commercial-use-friendly license. However, only the newly released checkpoint [**VGGT-1B-Commercial**](https://huggingface.co/facebook/VGGT-1B-Commercial) is licensed for commercial usage — the original checkpoint remains non-commercial. Full license details are available [here](https://github.com/facebookresearch/vggt/blob/main/LICENSE.txt). Access to the checkpoint requires completing an application form, which is processed by a system similar to LLaMA's approval workflow, automatically. The new checkpoint delivers similar performance to the original model. Please submit an issue if you notice a significant performance discrepancy.
+This repository contains the full **training**, **inference**, and **evaluation** code to reproduce the paper.
 
+---
 
+## Table of Contents
 
-- [July 6, 2025] Training code is now available in the `training` folder, including an example to finetune VGGT on a custom dataset. 
+- [1. Repository Structure](#1-repository-structure)
+- [2. Installation](#2-installation)
+- [3. Download Checkpoints](#3-download-checkpoints)
+- [4. Prepare Datasets](#4-prepare-datasets)
+- [5. Training](#5-training)
+- [6. Inference](#6-inference)
+- [7. Evaluation](#7-evaluation)
+- [8. Reproducibility Notes & FAQ](#8-reproducibility-notes--faq)
+- [9. License & Acknowledgements](#9-license--acknowledgements)
 
+---
 
-- [June 13, 2025] Honored to receive the Best Paper Award at CVPR 2025! Apologies if I’m slow to respond to queries or GitHub issues these days. If you’re interested, our oral presentation is available [here](https://docs.google.com/presentation/d/1JVuPnuZx6RgAy-U5Ezobg73XpBi7FrOh/edit?usp=sharing&ouid=107115712143490405606&rtpof=true&sd=true). Another long presentation can be found [here](https://docs.google.com/presentation/d/1aSv0e5PmH1mnwn2MowlJIajFUYZkjqgw/edit?usp=sharing&ouid=107115712143490405606&rtpof=true&sd=true) (Note: it’s shared in .pptx format with animations — quite large, but feel free to use it as a template if helpful.)
+## 1. Repository Structure
 
+```
+VGGT-HMR/
+├── training/                     # Multi-stage training framework
+│   ├── launch.py                 #   Training entry point: torchrun launch.py --config <name>.yaml
+│   ├── trainer.py                #   Trainer (DDP, AMP, resume, logging)
+│   ├── loss.py                   #   Multitask loss (camera/depth/point/densepose/smplx/...)
+│   ├── config/                   #   Hydra configs: one yaml per experiment/stage
+│   ├── data/                     #   Dataset classes: bedlam2, co3d, humman, behave, bedlam,
+│   │                             #   scannet, tartanair, vkitti + composed/dynamic dataloaders
+│   └── logs/                     #   (gitignored) checkpoints & tensorboard per experiment
+├── inference/
+│   ├── inference.py              # Video inference entry point
+│   ├── inference_util.py         # load_model, inference_sequence, visualization
+│   └── utils/                    # data/smpl utils shared with training
+├── evaluation_tools/
+│   ├── evaluate.py               #   Evaluate SHOW (VGGT-HMR) on 3DPW / EMDB / RICH
+│   ├── evaluate_unish.py         #   Evaluate the UniSH baseline on the same benchmarks
+│   ├── segmentation.py           #   SAM3-based human-mask preprocessing for eval
+│   └── eval_results/             #   (gitignored) per-sequence metrics + progress JSON
+├── eval/                         # Human3R baseline harness (relpose TUM / video_depth BONN / global_human)
+├── unish/                        # UniSH baseline model code (Pi3 + human head + alignnet)
+├── hmr4d/                        # GVHMR-derived dataset readers & mocap metrics for evaluation
+├── vggt/                         # VGGT backbone + new SHOW modules (mask encoder, human mask
+│                                 # depth token decoder, geometry injector, SMPL-X decoder)
+├── densepose/                    # DensePose supervision utilities (smplx_densepose.npz)
+├── ckpts/                        # Auxiliary checkpoints (e.g. yolo11n.pt for human detection)
+└── scripts/                      # fetch_smplx.sh, fetch_bedlam.sh, fetch_model.sh, ...
+```
 
-- [June 2, 2025] Added a script to run VGGT and save predictions in COLMAP format, with bundle adjustment support optional. The saved COLMAP files can be directly used with [gsplat](https://github.com/nerfstudio-project/gsplat) or other NeRF/Gaussian splatting libraries.
+---
 
+## 2. Installation
 
-- [May 3, 2025] Evaluation code for reproducing our camera pose estimation results on Co3D is now available in the [evaluation](https://github.com/facebookresearch/vggt/tree/evaluation) branch. 
-
-
-## Overview
-
-Visual Geometry Grounded Transformer (VGGT, CVPR 2025) is a feed-forward neural network that directly infers all key 3D attributes of a scene, including extrinsic and intrinsic camera parameters, point maps, depth maps, and 3D point tracks, **from one, a few, or hundreds of its views, within seconds**.
-
-
-## Quick Start
-
-First, clone this repository to your local machine, and install the dependencies (torch, torchvision, numpy, Pillow, and huggingface_hub). 
+**Requirements.** Linux + NVIDIA GPU (Ampere or newer recommended; training uses bf16 AMP). We used PyTorch 2.3.1 / torchvision 0.18.1 with CUDA 12.x, 4×A100/H100 80GB for the paper's runs (configs also run on fewer/smaller GPUs, see [FAQ](#8-reproducibility-notes--faq)).
 
 ```bash
-git clone git@github.com:facebookresearch/vggt.git 
-cd vggt
-pip install -r requirements.txt
+# 1. Clone
+git clone <your-repo-url> VGGT-HMR
+cd VGGT-HMR
+
+# 2. Python env (conda example)
+conda create -n show python=3.10 -y
+conda activate show
+pip install torch==2.3.1 torchvision==0.18.1 --index-url https://download.pytorch.org/whl/cu121
+pip install numpy==1.26.1 Pillow huggingface_hub einops safetensors opencv-python tqdm
+
+# 3. Base package (VGGT) + training & eval dependencies
+pip install -e .
+pip install hydra-core omegaconf fvcore wandb tensorboard
+pip install trimesh open3d scipy roma pyrender
+pip install "ultralytics"          # YOLO human detector (inference)
+pip install "segment-anything-2"    # SAM2 masks (inference); "sam3" also needed for eval masks
+pip install smplx                   # SMPL-X body model
+pip install accelerate              # baseline eval harness (eval/)
 ```
 
-Alternatively, you can install VGGT as a package (<a href="docs/package.md">click here</a> for details).
-
-
-Now, try the model with just a few lines of code:
-
-```python
-import torch
-from vggt.models.vggt import VGGT
-from vggt.utils.load_fn import load_and_preprocess_images
-
-device = "cuda" if torch.cuda.is_available() else "cpu"
-# bfloat16 is supported on Ampere GPUs (Compute Capability 8.0+) 
-dtype = torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16
-
-# Initialize the model and load the pretrained weights.
-# This will automatically download the model weights the first time it's run, which may take a while.
-model = VGGT.from_pretrained("facebook/VGGT-1B").to(device)
-
-# Load and preprocess example images (replace with your own image paths)
-image_names = ["path/to/imageA.png", "path/to/imageB.png", "path/to/imageC.png"]  
-images = load_and_preprocess_images(image_names).to(device)
-
-with torch.no_grad():
-    with torch.cuda.amp.autocast(dtype=dtype):
-        # Predict attributes including cameras, depth maps, and point maps.
-        predictions = model(images)
-```
-
-The model weights will be automatically downloaded from Hugging Face. If you encounter issues such as slow loading, you can manually download them [here](https://huggingface.co/facebook/VGGT-1B/blob/main/model.pt) and load, or:
-
-```python
-model = VGGT()
-_URL = "https://huggingface.co/facebook/VGGT-1B/resolve/main/model.pt"
-model.load_state_dict(torch.hub.load_state_dict_from_url(_URL))
-```
-
-## Detailed Usage
-
-<details>
-<summary>Click to expand</summary>
-
-You can also optionally choose which attributes (branches) to predict, as shown below. This achieves the same result as the example above. This example uses a batch size of 1 (processing a single scene), but it naturally works for multiple scenes.
-
-```python
-from vggt.utils.pose_enc import pose_encoding_to_extri_intri
-from vggt.utils.geometry import unproject_depth_map_to_point_map
-
-with torch.no_grad():
-    with torch.cuda.amp.autocast(dtype=dtype):
-        images = images[None]  # add batch dimension
-        aggregated_tokens_list, ps_idx = model.aggregator(images)
-                
-    # Predict Cameras
-    pose_enc = model.camera_head(aggregated_tokens_list)[-1]
-    # Extrinsic and intrinsic matrices, following OpenCV convention (camera from world)
-    extrinsic, intrinsic = pose_encoding_to_extri_intri(pose_enc, images.shape[-2:])
-
-    # Predict Depth Maps
-    depth_map, depth_conf = model.depth_head(aggregated_tokens_list, images, ps_idx)
-
-    # Predict Point Maps
-    point_map, point_conf = model.point_head(aggregated_tokens_list, images, ps_idx)
-        
-    # Construct 3D Points from Depth Maps and Cameras
-    # which usually leads to more accurate 3D points than point map branch
-    point_map_by_unprojection = unproject_depth_map_to_point_map(depth_map.squeeze(0), 
-                                                                extrinsic.squeeze(0), 
-                                                                intrinsic.squeeze(0))
-
-    # Predict Tracks
-    # choose your own points to track, with shape (N, 2) for one scene
-    query_points = torch.FloatTensor([[100.0, 200.0], 
-                                        [60.72, 259.94]]).to(device)
-    track_list, vis_score, conf_score = model.track_head(aggregated_tokens_list, images, ps_idx, query_points=query_points[None])
-```
-
-
-Furthermore, if certain pixels in the input frames are unwanted (e.g., reflective surfaces, sky, or water), you can simply mask them by setting the corresponding pixel values to 0 or 1. Precise segmentation masks aren't necessary - simple bounding box masks work effectively (check this [issue](https://github.com/facebookresearch/vggt/issues/47) for an example).
-
-</details>
-
-
-## Interactive Demo
-
-We provide multiple ways to visualize your 3D reconstructions. Before using these visualization tools, install the required dependencies:
+Always run from the repository root, with the root on `PYTHONPATH`:
 
 ```bash
-pip install -r requirements_demo.txt
+export PYTHONPATH=$(pwd):$PYTHONPATH
 ```
 
-### Interactive 3D Visualization
+---
 
-**Please note:** VGGT typically reconstructs a scene in less than 1 second. However, visualizing 3D points may take tens of seconds due to third-party rendering, independent of VGGT's processing time. The visualization is slow especially when the number of images is large.
+## 3. Download Checkpoints
 
+The following table lists every checkpoint needed for training, inference, or evaluation.
+Set the paths in the configs as described below (all configs take **absolute** paths).
 
-#### Gradio Web Interface
+| # | Checkpoint | Used for | Source |
+|---|-----------|----------|--------|
+| 1 | `VGGT-1B` (`model.pt`) | **Stage-1 pretrain init** of the backbone | [huggingface.co/facebook/VGGT-1B](https://huggingface.co/facebook/VGGT-1B) |
+| 2 | SMPL-X v1.1 body models (`smplx_neutral/...`) | SMPL-X decoder, losses, rendering | [smpl-x.is.tue.mpg.de](https://smpl-x.is.tue.mpg.de/) (registration) — or `bash scripts/fetch_smplx.sh` |
+| 3 | PromptHMR `checkpoint.ckpt` | Init of the PHMR image encoder (`smplx_cfg.PHMR_PRETRAINED_CKPT_PATH`) | [PromptHMR repo](https://github.com/microsoft/PromptHMR) |
+| 4 | `smplx_densepose.npz` | DensePose↔SMPL-X UV mapping for the DensePose pretrain stage | shipped in this repo under `densepose/` |
+| 5 | **SHOW stage checkpoints** (`exp_44` pretrain → `exp_45` → `exp_46` final) | Training resume & inference | *to be released — see below* |
+| 6 | UniSH `unish_release.safetensors` | UniSH baseline eval | auto-downloaded from HF (`Murphyyyy/UniSH`) |
+| 7 | `yolo11n.pt` | Human detection at inference | auto-downloaded by ultralytics; local copy in `ckpts/` |
+| 8 | Human3R `human3r_896L.pth` (optional) | Baseline eval harness (`eval/`) | [Human3R repo](https://github.com/shiyinzhang/Human3R) |
 
-Our Gradio-based interface allows you to upload images/videos, run reconstruction, and interactively explore the 3D scene in your browser. You can launch this in your local machine or try it on [Hugging Face](https://huggingface.co/spaces/facebook/vggt).
+> **⚠️ SHOW released checkpoints (placeholder).** The final model checkpoints will be released on Hugging Face (linked from the [project page](https://bowieshi.github.io/SHOW-project-page/)). Expected files:
+>
+> ```
+> <HF_REPO>/model.pt                   # final model (exp_46 full-params finetune)
+> <HF_REPO>/checkpoints/exp_44_pretrain.pt
+> <HF_REPO>/checkpoints/exp_45_finetune.pt
+> ```
+>
+> Download them (e.g. `huggingface-cli download <HF_REPO> --local-dir checkpoints/`) and point `resume_checkpoint_path` / `--checkpoint` at the local files.
 
+### 3.1 VGGT-1B (start point for Stage 1)
 
 ```bash
-python demo_gradio.py
+mkdir -p pretrained_model/vggt
+wget -O pretrained_model/vggt/model.pt \
+  https://huggingface.co/facebook/VGGT-1B/resolve/main/model.pt
 ```
 
-<details>
-<summary>Click to preview the Gradio interactive interface</summary>
+### 3.2 SMPL-X body models
 
-![Gradio Web Interface Preview](https://jytime.github.io/data/vggt_hf_demo_screen.png)
-</details>
-
-
-#### Viser 3D Viewer
-
-Run the following command to run reconstruction and visualize the point clouds in viser. Note this script requires a path to a folder containing images. It assumes only image files under the folder. You can set `--use_point_map` to use the point cloud from the point map branch, instead of the depth-based point cloud.
+Register at <https://smpl-x.is.tue.mpg.de>, then:
 
 ```bash
-python demo_viser.py --image_folder path/to/your/images/folder
+bash scripts/fetch_smplx.sh        # prompts for your credentials
 ```
 
-## Exporting to COLMAP Format
+The configs reference the `models_lockedhead` variant used for training, e.g.:
 
-We also support exporting VGGT's predictions directly to COLMAP format, by:
-
-```bash 
-# Feedforward prediction only
-python demo_colmap.py --scene_dir=/YOUR/SCENE_DIR/ 
-
-# With bundle adjustment
-python demo_colmap.py --scene_dir=/YOUR/SCENE_DIR/ --use_ba
-
-# Run with bundle adjustment using reduced parameters for faster processing
-# Reduces max_query_pts from 4096 (default) to 2048 and query_frame_num from 8 (default) to 5
-# Trade-off: Faster execution but potentially less robust reconstruction in complex scenes (you may consider setting query_frame_num equal to your total number of images) 
-# See demo_colmap.py for additional bundle adjustment configuration options
-python demo_colmap.py --scene_dir=/YOUR/SCENE_DIR/ --use_ba --max_query_pts=2048 --query_frame_num=5
+```yaml
+model_folder: "/path/to/smplx_neutral_head/models_lockedhead/smplx"
 ```
 
-Please ensure that the images are stored in `/YOUR/SCENE_DIR/images/`. This folder should contain only the images. Check the examples folder for the desired data structure. 
+### 3.3 PromptHMR checkpoint
 
-The reconstruction result (camera parameters and 3D points) will be automatically saved under `/YOUR/SCENE_DIR/sparse/` in the COLMAP format, such as:
-
-``` 
-SCENE_DIR/
-├── images/
-└── sparse/
-    ├── cameras.bin
-    ├── images.bin
-    └── points3D.bin
+```bash
+mkdir -p data/pretrain/phmr
+# download "checkpoint.ckpt" from https://github.com/microsoft/PromptHMR (data/pretrain/phmr/checkpoint.ckpt)
+# or from the UniSH repo (https://huggingface.co/Murphyyyy/UniSH)
 ```
 
-## Integration with Gaussian Splatting
+Set in every training config:
 
-
-The exported COLMAP files can be directly used with [gsplat](https://github.com/nerfstudio-project/gsplat) for Gaussian Splatting training. Install `gsplat` following their official instructions (we recommend `gsplat==1.3.0`):
-
-An example command to train the model is:
-```
-cd gsplat
-python examples/simple_trainer.py  default --data_factor 1 --data_dir /YOUR/SCENE_DIR/ --result_dir /YOUR/RESULT_DIR/
+```yaml
+model:
+  cfg:
+    smplx_cfg:
+      PHMR_PRETRAINED_CKPT_PATH: "/path/to/data/pretrain/phmr/checkpoint.ckpt"
 ```
 
+---
 
+## 4. Prepare Datasets
 
-## Zero-shot Single-view Reconstruction
+### 4.1 Training data — BEDLAM2
 
-Our model shows surprisingly good performance on single-view reconstruction, although it was never trained for this task. The model does not need to duplicate the single-view image to a pair, instead, it can directly infer the 3D structure from the tokens of the single view image. Feel free to try it with our demos above, which naturally works for single-view reconstruction.
+The paper's training pipeline uses [BEDLAM](https://bedlam.is.tue.mpg.de/) (rendered egocentric-style videos with **SMPL-X** ground truth). Layout expected by `training/data/datasets/bedlam2.py`:
 
+```
+BEDLAM2_DIR/
+└── <category>/                        # e.g. agora, synthetic, ...
+    ├── png/<seq>/<seq>_<view_index>.png
+    ├── exr_depth/<seq>/<seq>_<view_index>.exr
+    └── exr_layers/masks/<seq>/<seq>_<view>_<human_id>_{hair,body,clothing}.png
 
-We did not quantitatively test monocular depth estimation performance ourselves, but [@kabouzeid](https://github.com/kabouzeid) generously provided a comparison of VGGT to recent methods [here](https://github.com/facebookresearch/vggt/issues/36). VGGT shows competitive or better results compared to state-of-the-art monocular approaches such as DepthAnything v2 or MoGe, despite never being explicitly trained for single-view tasks. 
+BEDLAM2_LABEL/
+└── <category>/<seq>.npz               # per-sequence SMPL-X annotations
+```
 
+**Steps:**
 
+1. Register at <https://bedlam.is.tue.mpg.de/> and download the image/depth/`exr_layers` data for the categories you use.
+2. Download the label files:
 
-## Runtime and GPU Memory
+   ```bash
+   bash scripts/fetch_bedlam.sh        # downloads all_npz_12_training.zip & _validation.zip
+   ```
 
-We benchmark the runtime and GPU memory usage of VGGT's aggregator on a single NVIDIA H100 GPU across various input sizes. 
+   Unzip into `BEDLAM2_LABEL` so that each `<category>/<seq>.npz` sits under the same category name used in `BEDLAM2_DIR`.
+3. Point both paths in every training config:
 
-| **Input Frames** | 1 | 2 | 4 | 8 | 10 | 20 | 50 | 100 | 200 |
-|:----------------:|:-:|:-:|:-:|:-:|:--:|:--:|:--:|:---:|:---:|
-| **Time (s)**     | 0.04 | 0.05 | 0.07 | 0.11 | 0.14 | 0.31 | 1.04 | 3.12 | 8.75 |
-| **Memory (GB)**  | 1.88 | 2.07 | 2.45 | 3.23 | 3.63 | 5.58 | 11.41 | 21.15 | 40.63 |
+   ```yaml
+   data:
+     train:
+       dataset:
+         dataset_configs:
+           - _target_: data.datasets.bedlam2.BEDLAM2Dataset
+             split: train
+             BEDLAM2_DIR: /path/to/bedlam2
+             BEDLAM2_LABEL: /path/to/bedlam2_labels
+   ```
 
-Note that these results were obtained using Flash Attention 3, which is faster than the default Flash Attention 2 implementation while maintaining almost the same memory usage. Feel free to compile Flash Attention 3 from source to get better performance.
+**Other supported datasets** (swappable in `data.train.dataset.dataset_configs`, all implemented in `training/data/datasets/`): `Co3dDataset`, `HummanDataset`, `BehaveDataset`, `BEDLAMDataset`, `ScannetDataset`, `TarTanAirDataset`, `VKittiDataset`. Mix datasets with `ComposedDataset`; the sampling ratio is controlled by each dataset's `len_train`.
 
+### 4.2 Evaluation data — 3DPW / EMDB / RICH
 
-## Research Progression
+The evaluation harness (`evaluation_tools/`) reads datasets through the vendored `hmr4d` package. Expected layout:
 
-Our work builds upon a series of previous research projects. If you're interested in understanding how our research evolved, check out our previous works:
+```
+eval_dataset/
+├── 3DPW/
+│   └── imageFiles/<seq_name>/image_00000.jpg ...     # 3DPW test sequences
+├── EMDB/
+│   └── <P_number>/<seq_name>/images/...              # EMDB split 1 & 2
+└── RICH/
+    └── <seq_name>/...                                # RICH images
+```
 
+**Prerequisite (GVHMR support files).** The `hmr4d` dataset readers additionally need the GVHMR preprocessed files under `inputs/` (from the [GVHMR repo](https://github.com/zheng-dy/GVHMR), `data/` folder):
 
-<table border="0" cellspacing="0" cellpadding="0">
-  <tr>
-    <td align="left">
-      <a href="https://github.com/jytime/Deep-SfM-Revisited">Deep SfM Revisited</a>
-    </td>
-    <td style="white-space: pre;">──┐</td>
-    <td></td>
-  </tr>
-  <tr>
-    <td align="left">
-      <a href="https://github.com/facebookresearch/PoseDiffusion">PoseDiffusion</a>
-    </td>
-    <td style="white-space: pre;">─────►</td>
-    <td>
-      <a href="https://github.com/facebookresearch/vggsfm">VGGSfM</a> ──►
-      <a href="https://github.com/facebookresearch/vggt">VGGT</a>
-    </td>
-  </tr>
-  <tr>
-    <td align="left">
-      <a href="https://github.com/facebookresearch/co-tracker">CoTracker</a>
-    </td>
-    <td style="white-space: pre;">──┘</td>
-    <td></td>
-  </tr>
-</table>
+```
+inputs/
+├── 3DPW/hmr4d_support/     test_3dpw_gt_labels.pt, preproc_test_bbx.pt, preproc_test_kp2d_v0.pt
+├── EMDB/hmr4d_support/     emdb_vit_v4.pt, emdb_dpvo_traj.pt
+└── RICH/hmr4d_support/     ...
+```
 
+> ⚠️ **Hardcoded paths.** `hmr4d/dataset/{threedpw,emdb,rich}/*_motion_test.py` currently hardcode the eval-data root (e.g. `/vast/projects/.../eval_dataset/3DPW`). Change `self.dataset_root` in those three files to your local paths before evaluating.
 
-## Acknowledgements
+**Human masks.** Evaluation uses per-frame human segmentation masks (`masks_sam3/` for 3DPW, `masks/` for EMDB, derived from the image paths by string replacement). Masks are generated with SAM3 via `evaluation_tools/segmentation.py` (run once per dataset before evaluating; see comments in `evaluate.py`).
 
-Thanks to these great repositories: [PoseDiffusion](https://github.com/facebookresearch/PoseDiffusion), [VGGSfM](https://github.com/facebookresearch/vggsfm), [CoTracker](https://github.com/facebookresearch/co-tracker), [DINOv2](https://github.com/facebookresearch/dinov2), [Dust3r](https://github.com/naver/dust3r), [Moge](https://github.com/microsoft/moge), [PyTorch3D](https://github.com/facebookresearch/pytorch3d), [Sky Segmentation](https://github.com/xiongzhu666/Sky-Segmentation-and-Post-processing), [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2), [Metric3D](https://github.com/YvanYin/Metric3D) and many other inspiring works in the community.
+---
 
-## Checklist
+## 5. Training
 
-- [x] Release the training code
-- [ ] Release VGGT-500M and VGGT-200M
+### 5.1 Overview — the three-stage pipeline
 
+Training is organized as **three sequential stages**, each with its own config. Each stage *resumes* from the checkpoint produced by the previous stage via `checkpoint.resume_checkpoint_path` (`strict: False`, so partial/architecture-mismatched weights load cleanly). Training runs from `training/`:
 
-## License
-See the [LICENSE](./LICENSE.txt) file for details about the license under which this code is made available.
+```bash
+cd training
+torchrun --nproc_per_node=<N> launch.py --config <exp_name>.yaml
+```
 
-Please note that only this [model checkpoint](https://huggingface.co/facebook/VGGT-1B-Commercial) allows commercial usage. This new checkpoint achieves the same performance level (might be slightly better) as the original one, e.g., AUC@30: 90.37 vs. 89.98 on the Co3D dataset.
+| Stage | Config | What is trained | Resumes from |
+|-------|--------|-----------------|--------------|
+| 1. Pretrain | `exp_44_pretrain_with_projected_depth_dpt_VGGT_feature.yaml` | VGGT backbone (aggregator) + DensePose head + human-mask depth-token decoder + mask encoder; **SMPL-X disabled**; camera head frozen | `VGGT-1B model.pt` (or released stage-1 ckpt) |
+| 2. Decoder finetune | `exp_44_finetune_smpl_decoder_after_pretrain_with_projected_depth_dpt_VGGT_feature.yaml` → continued as `exp_45_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature.yaml` | SMPL-X decoder + PHMR image encoder; VGGT backbone mostly frozen | Stage-1 checkpoint (`exp_44_pretrain.../checkpoint_80.pt`) |
+| 3. Full-params finetune | `exp_46_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_full_params.yaml` | **Final model**: full fine-tuning of all modules (only camera head frozen) | Stage-2 checkpoint (`exp_45.../checkpoint_300.pt`) |
+
+The configs in `cmd.txt` also document earlier intermediate stages (`exp_42` mask pretrain → `exp_43` geometry token) that led to the final `exp_44` recipe.
+
+### 5.2 Shared config edits (required)
+
+Every config in `training/config/` has hardcoded machine-specific paths. **Before training, edit these fields** (they appear at the top of each yaml):
+
+```yaml
+model_folder:            "/path/to/.../smplx_neutral_head/models_lockedhead/smplx"   # SMPL-X bodies
+densepose_rgb_path:      "/path/to/VGGT-HMR/densepose/smplx_densepose.npz"
+data:                    # BEDLAM2_DIR / BEDLAM2_LABEL in train & val dataset_configs
+checkpoint:
+  resume_checkpoint_path: "/path/to/previous-stage/checkpoint_N.pt"   # see stage table
+model:
+  cfg:
+    smplx_cfg:
+      PHMR_PRETRAINED_CKPT_PATH: "/path/to/phmr/checkpoint.ckpt"
+```
+
+Checkpoints are saved to `training/logs/<exp_name>/ckpts/checkpoint_<epoch>.pt` (`checkpoint.save_freq: 5` epochs) plus a `checkpoint.pt` "latest" copy. TensorBoard logs go to `training/logs/<exp_name>/tensorboard`.
+
+### 5.3 Stage 1 — Pretrain the backbone (DensePose + projected depth + mask tokens)
+
+```bash
+cd training
+torchrun --nproc_per_node=4 launch.py --config exp_44_pretrain_with_projected_depth_dpt_VGGT_feature.yaml
+```
+
+Key settings (`exp_44_pretrain...yaml`):
+
+- `model.cfg.stage: "pretrain"`, `enable_densepose: True`, `enable_vggt_mask_encoder: True`, `enable_smplx: False`
+- Losses: camera (w=5), depth (w=1), point (w=1), mask-supervision (w=1), densepose (w=1)
+- `optim.frozen_module_names: ["*camera_head*"]` — backbone is trained, camera head frozen
+- `max_img_per_gpu: 40`, `img_size: 518`, `patch_size: 14`, `lr: 5e-5` (AdamW, wd 0.05, cosine decay), bf16 AMP
+- `limit_train_batches: 80000`, `limit_val_batches: 4000`
+
+Note: the shipped configs' `resume_checkpoint_path` entries are *continuation* paths from the authors' own runs (e.g. an experiment resuming its own `checkpoint_135.pt`). For a clean reproduction, point each stage's `resume_checkpoint_path` at the **previous stage's** checkpoint (`VGGT-1B model.pt` for Stage 1) — loading is `strict: False` and works across architecture changes between stages.
+
+### 5.4 Stage 2 — Finetune the SMPL-X decoder
+
+```bash
+cd training
+# 2a. first decoder finetune (resumes from Stage-1 checkpoint_80.pt — set resume_checkpoint_path in the config)
+torchrun --nproc_per_node=4 launch.py --config exp_44_finetune_smpl_decoder_after_pretrain_with_projected_depth_dpt_VGGT_feature.yaml
+
+# 2b. continue with the 17-feature DPT recipe (resumes from 2a's checkpoint, e.g. checkpoint_155.pt)
+torchrun --nproc_per_node=4 launch.py --config exp_45_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature.yaml
+```
+
+Key settings:
+
+- `model.cfg.enable_smplx: True` — SMPL-X decoder + PHMR image encoder + prompt encoder are added on top of the VGGT backbone
+- Losses add `smplx_param`, `scale`, `joints_3d`, `vertices_3d`, `joints_2d`, `smplx_transl`
+- Frozen: camera head, image encoder, prompt encoder, cam encoder (check `frozen_module_names`)
+- Resumes from the Stage-1 output (`exp_44_pretrain.../checkpoint_80.pt` in the reference runs — set `checkpoint.resume_checkpoint_path` to your own Stage-1 `checkpoint_N.pt`)
+
+### 5.5 Stage 3 — Full fine-tuning (final model)
+
+```bash
+cd training
+torchrun --nproc_per_node=4 launch.py --config exp_46_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_full_params.yaml
+```
+
+Key settings: same architecture as Stage 2, but **all modules are trainable** except `camera_head`/`image_encoder`/`prompt_encoder`/`cam_encoder` as configured — this is the setting used for the numbers reported in the paper. Resumes from the Stage-2 checkpoint (e.g. `exp_45.../checkpoint_300.pt`).
+
+### 5.6 Ablations
+
+The ablations from the paper are provided as ready-to-run configs:
+
+| Ablation | Configs |
+|----------|---------|
+| Where to apply the mask (no mask / densepose at layer 17) | `ablation_1_pretrain_vggt_raw_with_bedlam2.yaml`, `ablation_1_pretrain_vggt_densepose_with_bedlam2.yaml`, `ablation_1_pretrain_vggt_densepose_layer17_with_bedlam2.yaml` |
+| Pretraining raw vs. DensePose + finetune decoder; mask token position (layer 17/23, reversed) | `ablation_2_pretrain_vggt_raw_finetune_decoder.yaml`, `ablation_2_pretrain_vggt_densepose_finetune_decoder.yaml`, `ablation_2_pretrain_vggt_raw_layer17_finetune_decoder.yaml`, `ablation_2_pretrain_vggt_raw_layer23_finetune_decoder.yaml`, `ablation_2_pretrain_vggt_raw_reverse_finetune_decoder.yaml` |
+
+Run them exactly like the stages above:
+
+```bash
+torchrun --nproc_per_node=2 launch.py --config ablation_2_pretrain_vggt_raw_finetune_decoder.yaml
+```
+
+---
+
+## 6. Inference
+
+Inference takes a video file (or a folder of frames), detects the human (YOLO + SAM2 masks), runs the model in sliding chunks, and outputs the scene point cloud, human SMPL-X meshes, per-frame cameras, and a rendered video.
+
+```bash
+python inference/inference.py \
+    --video_path path/to/video.mp4 \                    # or a folder of images
+    --checkpoint  checkpoints/model.pt \                # SHOW final checkpoint
+    --cfg         training/config/exp_46_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_full_params.yaml \
+    --output_dir  inference_results_video \
+    --body_models_path /path/to/body_models             # SMPL/SMPL-X root (PromptHMR-style layout)
+```
+
+Example from `cmd.txt`:
+
+```bash
+python inference/inference.py \
+    --video_path test_imgs/downtown_bar_00 \
+    --checkpoint training/logs/exp_45_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature/ckpts/checkpoint_300.pt \
+    --cfg training/config/exp_45_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature.yaml
+```
+
+### Important options
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `--fps` | 6.0 | Target FPS for frame extraction |
+| `--chunk_size` | 30 | Frames per inference chunk (lower = less GPU memory) |
+| `--camera_mode` | `fixed` | `predicted` = use model-predicted cameras; `fixed` = fixed camera |
+| `--target_size` | 518 | Input resolution |
+| `--model_type` | `vggt` | `vggt` (SHOW) or `unish` (UniSH baseline) |
+| `--human_idx` | 0 | Which detected human to reconstruct |
+| `--start_idx` / `--end_idx` | — | Process a sub-range of frames |
+| `--bbox_scale` | 1.0 | Enlarge detected human bbox |
+| `--yolo_ckpt` | `ckpts/yolo11n.pt` | Human detector |
+| `--sam2_model` | `facebook/sam2-hiera-large` | Segmentation model for human masks |
+| `--gpu_id` | 0 | GPU to use |
+| `--save_results` | True | Also save SMPL meshes, scene/human point clouds, camera params |
+
+### Outputs (in `--output_dir`)
+
+```
+<seq_name>/
+├── <seq_name>.mp4                  # rendered visualization
+├── smpl_meshes/                    # SMPL-X mesh .ply per frame
+├── scene_point_clouds/             # scene-only (human removed) point clouds
+├── human_point_clouds/             # human point clouds
+└── camera_parameters/              # per-frame camera parameters
+```
+
+**Running the UniSH baseline** (same CLI, model auto-downloaded from Hugging Face):
+
+```bash
+python inference/inference.py --video_path path/to/video.mp4 --model_type unish
+```
+
+---
+
+## 7. Evaluation
+
+Two quantitative benchmarks are used for the human reconstruction results: **3DPW** (test), **EMDB** (split 1 and 2), and **RICH**. Metrics are the standard mocap metrics from GVHMR's `ThreeDPWMetricMocap` / `EMDBMetricMocap` / `RichMetricMocap` (PA-MPJPE, MPJPE, etc.). The `eval/` folder additionally contains the **Human3R baseline** harness for relative pose (TUM), video depth (BONN), and global human motion.
+
+### 7.1 Evaluate SHOW (our model)
+
+```bash
+python evaluation_tools/evaluate.py \
+    --eval_dataset 3dpw \                          # or emdb1 | emdb2 | rich
+    --model_ckpt_path checkpoints/model.pt \
+    --model_cfg_path training/config/exp_46_finetune_smpl_decoder_after_pretrain_with_17_projected_depth_dpt_VGGT_feature_full_params.yaml
+```
+
+- `--downsample_rate` controls temporal subsampling (default 1 = full frame rate).
+- Results are written to `evaluation_tools/eval_results/<dataset>/`; a `*_progress.json` records per-sequence metrics so **evaluation resumes automatically** after an interruption (already-completed sequences are skipped).
+- **Prerequisite:** eval datasets + GVHMR `inputs/` support files + SAM3 masks (see [§4.2](#42-evaluation-data--3dpw--emdb--rich)).
+
+### 7.2 Evaluate the UniSH baseline
+
+```bash
+python evaluation_tools/evaluate_unish.py
+```
+
+The UniSH checkpoint (`unish_release.safetensors`) is downloaded automatically from Hugging Face (`Murphyyyy/UniSH`) on first run; results land in `evaluation_tools/eval_results/unish/`. *Note: this script currently hardcodes the dataset (`3dpw`) and saves into a `unish/` result dir — edit the `eval_dataset` variable / checkpoint path at the bottom of the file to run other splits.*
+
+### 7.3 Baseline evaluation harness (Human3R)
+
+The `eval/` folder reproduces the Human3R baselines from the paper:
+
+| Task | Dataset | Command |
+|------|---------|---------|
+| Global human motion | 3DPW / EMDB1 / EMDB2 / RICH | `bash eval/global_human/run.sh` (+ `run_emdb2.sh`, `run_rich.sh`) |
+| Relative pose | TUM | `bash eval/relpose/run.sh` |
+| Video depth | BONN | `bash eval/video_depth/run.sh` |
+
+These scripts use `accelerate launch` and expect the Human3R weights at the path in each `run.sh` (`model_weights=...`; edit it to your `human3r_896L.pth`).
+
+---
+
+## 8. Reproducibility Notes & FAQ
+
+**OOM during training.** Reduce `max_img_per_gpu` and/or set `accum_steps: 2` (gradient accumulation) in the config. Gradient clipping is already configured per-module (`GradientClipper`).
+
+**Learning rate.** The effective batch size is `max_img_per_gpu × num_gpus`. If you change the number of GPUs / batch size, tune `lr` accordingly — try `5e-6`, `1e-5`, `5e-5`, `1e-4`, `5e-5` is what the paper uses.
+
+**Seed.** `seed_value: 42` is set per config; inference uses `--seed 42`.
+
+**Coordinate conventions.** Cameras follow OpenCV `camera-from-world`; depth is aligned to its camera pose; SMPL-X translations are in the world frame of the scene (meters).
+
+**Where do checkpoints live?** `training/logs/<exp_name>/ckpts/checkpoint_<epoch>.pt` (latest copy: `checkpoint.pt`). Loading uses `strict: False`, so you can resume across stages even if heads were added/removed.
+
+**Logging.** TensorBoard under `training/logs/<exp_name>/tensorboard`; the trainer also logs scalar keys listed in `logging.scalar_keys_to_log` (per-loss breakdown).
+
+**Known loose ends for open-source reproduction** (help wanted / to be cleaned up):
+- Eval dataset roots are hardcoded in `hmr4d/dataset/*/*_motion_test.py`; make them configurable (env var) before releasing.
+- `evaluate_unish.py`'s `main` is hardcoded; refactor to the same argparse style as `evaluate.py`.
+- Some auxiliary checkpoints (PromptHMR `checkpoint.ckpt`, GVHMR `inputs/` support files) must be fetched from their upstream repos.
+- Hardware: the reference runs in `cmd.txt` use 2–8 GPUs (mostly 4). If you have fewer/smaller GPUs, lower `max_img_per_gpu` and (if needed) enable `accum_steps` — expected results are the same, just slower.
+
+---
+
+## 9. License & Acknowledgements
+
+See [LICENSE](./LICENSE.txt) for the license of this repository. This project builds on [VGGT](https://github.com/facebookresearch/vggt) (CVPR 2025), [GVHMR](https://github.com/zheng-dy/GVHMR), [PromptHMR](https://github.com/microsoft/PromptHMR), [UniSH](https://huggingface.co/Murphyyyy/UniSH), [Human3R](https://github.com/shiyinzhang/Human3R), [BEDLAM](https://bedlam.is.tue.mpg.de/), and many other great open-source projects. If you use this code, please cite:
+
+```bibtex
+@misc{shi2026show,
+      title={Scene and Human in One World: Reconstruction in a Feedforward Pass},
+      author={Boao Shi and Qiao Feng and Yiming Huang and Lingjie Liu},
+      year={2026},
+      eprint={2606.27720},
+      archivePrefix={arXiv},
+      primaryClass={cs.CV},
+      url={https://arxiv.org/abs/2606.27720},
+}
+```
