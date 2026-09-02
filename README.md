@@ -24,6 +24,13 @@
 }
 ```
 
+[!IMPORTANT]
+Repository Status: Under Construction
+
+The author is currently prioritizing postgraduate applications. The provided raw code is reproducible, but comprehensive documentation and cleanup are pending.
+
+Clean-up will commence after the application period ends. Thank you for your interest and support!
+
 **SHOW** reconstructs the full 3D world — the *scene* (cameras, depth maps, point maps) **and** the *human* (SMPL-X body mesh) — from egocentric video in a single feedforward pass. It builds on [VGGT](https://github.com/facebookresearch/vggt) (CVPR 2025 Best Paper) and extends it with (i) a DensePose-pretrained backbone that injects projected depth features into a human-mask token decoder, and (ii) a promptable SMPL-X decoder that regresses the human in a unified world coordinate system with the scene.
 
 This repository contains the full **training**, **inference**, and **evaluation** code to reproduce the paper.
